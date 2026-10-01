@@ -35,7 +35,7 @@ npm.cmd start
 
 把 `.env.example` 复制为 `.env`，在本机填写，不要把密钥发到聊天或提交到仓库。重启服务后，在「设置」刷新状态。
 
-1. 生成模型：填写 `AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL`。BASE 是包含 API 版本路径的接口根地址，不含 `/chat/completions`。模型需支持 JSON 对象响应。视觉识别另填 `AI_VISION_MODEL`，该模型需支持 image_url 消息。
+1. 生成模型：在网页「设置 → 模型 API」选择 Anthropic、OpenAI、DeepSeek 或 GLM，填写 API 地址、API Key 和文章模型名，保存后点击「设为当前使用」，立即生效，无需重启。四家配置分别保存。「测试连接」发送少量真实请求，不发送文章与素材，可能产生 API 用量。图片理解模型可选，需具有图片理解能力。
 2. 邮件：填写 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASS`、`SMTP_FROM`。465 使用 TLS，587 使用 STARTTLS。发件人须符合邮件提供商的域名验证要求。
 3. 正式登录：设置 `APP_MODE=live`，并设置至少 32 字符随机 `SESSION_SECRET`。正式模式关闭演示入口，使用真实邮箱验证码登录。演示工作空间数据不会自动迁移到正式邮箱。
 4. 公众号：填写 `WECHAT_APP_ID`、`WECHAT_APP_SECRET`、`WECHAT_OWNER_EMAIL`、`WECHAT_ACCOUNT_NAME`。先在微信公众号后台检查目标账号的草稿接口权限和 IP 白名单。只有已验证且与 OWNER_EMAIL 一致的账号能看到该连接。程序只创建草稿，不群发、不发布。
@@ -72,3 +72,13 @@ PDF 首版最多提取前 40 页；长文本保留前 120000 字，单次生成�
 - 广告引证规则参考：https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/ggjgs/art/2026/art_8962fc1e4eb44a87b93d265af43b6940.html 。
 
 模板自带的 Sites Worker 只提供静态网页，**不能承载本项目的 Node/SQLite API**。完整部署需要可持久化磁盘的 Node 服务或迁移数据库和对象存储，不能把静态预览当作完整服务上线。
+
+## 网页模型配置
+
+API 地址填写协议根地址，不包含 `/chat/completions` 或 `/messages`。默认地址分别为 `https://api.anthropic.com/v1`、`https://api.openai.com/v1`、`https://api.deepseek.com/v1` 和 `https://open.bigmodel.cn/api/paas/v4`。可以修改为对应协议的代理；HTTPS 为默认要求，本机 localhost/127.0.0.1 代理可使用 HTTP。模型名按账号实际可用型号填写，不提供自动猜测。
+
+密钥在工作空间数据库中加密保存，页面不回显。API Key 输入框留空表示保留原密钥；填新值替换；「清除密钥」会同时停用正在使用的供应商。「停用真实模型」保留配置，演示模式随后使用演示生成，正式模式提示未连接。连接测试通过只证明文章模型返回有效文字，不证明图片理解模型可用。
+
+尚无网页模型设置时，兼容原有 `.env` 的 `AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL`、`AI_VISION_MODEL`。首次网页保存后以网页设置为准，需要主动启用供应商；停用后不会自动回退环境密钥。`.env` 的模型接口使用 OpenAI 兼容协议。
+
+加密依赖服务端 session secret。备份需保留数据库与 `.data/session-secret`（若使用 `SESSION_SECRET`，保留该环境值）；更换服务端 secret 后需重新填写模型密钥。真实模型联调以用户填写凭据后返回的实际结果为准，自动化验证使用隔离的模拟服务。

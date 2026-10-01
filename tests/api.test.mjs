@@ -35,3 +35,34 @@ test('demo can persist uploaded material, generate local draft, and never claims
 test('unsafe origin is refused before a local demo session is issued',async()=>{
  const f=await fixture();try{assert.equal((await fetch(f.url+'/api/auth/demo',{method:'POST',headers:{Origin:'https://evil.example'}})).status,403);}finally{await f.close();}
 });
+
+test('manual edits persist, refresh risks, validate content and protect workspace and revision',async()=>{
+ const f=await fixture();try{
+ const login=await fetch(f.url+'/api/auth/demo',{method:'POST'}),cookie=login.headers.get('set-cookie').split(';')[0];
+ const original=await (await fetch(f.url+'/api/drafts/sample',{method:'POST',headers:{cookie}})).json();
+ const edit=(id,body)=>fetch(f.url+`/api/drafts/${id}`,{method:'PATCH',headers:{cookie,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const user=(await (await fetch(f.url+'/api/bootstrap',{headers:{cookie}})).json()).user;
+ f.store.put('draft',original.id,user.workspace,{...original,missingFacts:['活动地点待核实']});
+ const body={title:'新的标题',digest:'新的摘要',sections:original.sections.map(s=>({heading:s.heading,text:'这是最佳产品',imageId:'unowned-image'})),revision:original.updatedAt||original.createdAt,missingFacts:[],status:'synced',sources:[]};
+ const response=await edit(original.id,body);assert.equal(response.status,200);
+ const saved=await response.json();assert.equal(saved.id,original.id);assert.equal(saved.sections[0].imageId,original.sections[0].imageId);assert.ok(saved.risks.some(r=>r.code==='absolute'));assert.ok(saved.risks.some(r=>r.code==='missing-fact'));assert.deepEqual(saved.sources,original.sources);assert.equal(saved.status,'local');
+ assert.equal((await edit(original.id,body)).status,409);
+ assert.equal((await edit(original.id,{...body,revision:saved.updatedAt,title:''})).status,422);
+ const html=await (await fetch(f.url+`/api/drafts/${original.id}/export`,{headers:{cookie}})).text();assert.ok(html.includes('新的标题'));assert.ok(html.includes('这是最佳产品'));
+ f.store.put('draft','private','another-workspace',{...original,id:'private'});assert.equal((await edit('private',body)).status,404);
+ assert.equal((await fetch(f.url+`/api/drafts/${original.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).status,401);
+ }finally{await f.close();}
+});
+
+test('editing synced drafts makes a local copy and uncertain or syncing drafts stay protected',async()=>{
+ const f=await fixture();try{
+ const login=await fetch(f.url+'/api/auth/demo',{method:'POST'}),cookie=login.headers.get('set-cookie').split(';')[0];
+ const original=await (await fetch(f.url+'/api/drafts/sample',{method:'POST',headers:{cookie}})).json();
+ const user=(await (await fetch(f.url+'/api/bootstrap',{headers:{cookie}})).json()).user;
+ const synced={...original,status:'synced',mediaId:'wechat-original',syncedAt:'2026-10-01'};f.store.put('draft',original.id,user.workspace,synced);
+ const body={title:'校对后的文章',digest:original.digest,sections:original.sections,revision:original.createdAt};
+ const edit=()=>fetch(f.url+`/api/drafts/${original.id}`,{method:'PATCH',headers:{cookie,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const response=await edit();assert.equal(response.status,201);const copy=await response.json();assert.notEqual(copy.id,original.id);assert.equal(copy.parentId,original.id);assert.equal(copy.status,'local');assert.equal(copy.mediaId,undefined);assert.deepEqual(f.store.get('draft',original.id,user.workspace),synced);
+ for(const status of ['syncing','uncertain']){f.store.put('draft',original.id,user.workspace,{...synced,status});assert.equal((await edit()).status,409);}
+ }finally{await f.close();}
+});
