@@ -1,0 +1,20 @@
+{
+  "passed": [
+    "desktop renders without overflow",
+    "risk report opens and closes",
+    "changing next-run material selection does not rewrite existing article citations",
+    "browser file upload persists extracted event details",
+    "material description can be reviewed and saved",
+    "compose-to-preview stores a clearly labeled local demo draft",
+    "HTML export downloads a standalone article",
+    "saved draft reopens with its article content",
+    "new article clears the previous draft and prompt",
+    "seasonal calendar is visible and network availability is truthful",
+    "unconfigured SMTP is an explicit error, never a fake send",
+    "390px mobile composer and preview retain their primary controls",
+    "development server refuses private database access",
+    "late generation response cannot restore private content after logout",
+    "zero browser runtime exceptions throughout primary interactions"
+  ],
+  "runtimeExceptions": 0
+}
