@@ -6,11 +6,46 @@ import { readFile,unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { AppError,inspectArticle,renderArticle,escapeHtml } from './domain.mjs';
 import { createAuth } from './auth.mjs';
-import { ingestMaterial,describeImage } from './materials.mjs';
+import { ingestMaterial,describeImage,classifyImage } from './materials.mjs';
 import { modelReady,generateArticle } from './providers.mjs';
 import { createWechat,syncDraft } from './wechat.mjs';
 import { createInspiration,seasonAt } from './inspiration.mjs';
 import { sampleArticle,sampleMaterials,demoArticle } from './sample.mjs';
+
+const normalizeTopicPath=value=>Array.isArray(value)
+  ? value.filter(x=>typeof x==='string').map(x=>x.normalize('NFC').trim().slice(0,80)).filter(Boolean).slice(0,4)
+  : [];
+const normalizeDate=value=>{
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;
+  const [year,month,day]=value.split('-').map(Number),date=new Date(Date.UTC(year,month-1,day));
+  return date.getUTCFullYear()===year&&date.getUTCMonth()+1===month&&date.getUTCDate()===day?value:null;
+};
+const topicKey=topicPath=>JSON.stringify(normalizeTopicPath(topicPath));
+const imageClassification=asset=>asset.classification||{};
+const imageTimelineDate=asset=>asset.capturedAt||imageClassification(asset).eventDate||null;
+const imageTimelineYear=asset=>imageTimelineDate(asset)?.slice(0,4)||'';
+const topicContains=(asset,topicPath)=>{
+  const path=normalizeTopicPath(imageClassification(asset).topicPath);
+  return topicPath.every((part,index)=>path[index]===part);
+};
+function recommendationTopic(prompt,assets){
+  const paths=[...new Map(assets.map(a=>normalizeTopicPath(imageClassification(a).topicPath)).filter(p=>p.length).map(p=>[topicKey(p),p])).values()];
+  const fullMatches=paths.filter(p=>p.every(part=>prompt.includes(part))).sort((a,b)=>b.length-a.length);
+  if(fullMatches.length)return fullMatches[0];
+  const rootMatches=paths.filter(p=>prompt.includes(p[0])).sort((a,b)=>a.length-b.length);
+  return rootMatches.length?[rootMatches[0][0]]:null;
+}
+function recommendationScore(asset,prompt,topicPath){
+  const c=imageClassification(asset);
+  const path=normalizeTopicPath(c.topicPath);
+  let score=path.reduce((sum,part)=>sum+(prompt.includes(part)?4:0),0);
+  score+=(c.tags||[]).reduce((sum,tag)=>sum+(prompt.includes(tag)?3:0),0);
+  if(c.eventName&&prompt.includes(c.eventName))score+=3;
+  if(c.editionLabel&&prompt.includes(c.editionLabel))score+=3;
+  if(c.summary&&prompt.includes(c.summary))score+=1;
+  score+=topicPath.length===path.length?2:0;
+  return score;
+}
 
 export function createApp(config,store){
  const app=express();app.disable('x-powered-by');
@@ -43,6 +78,17 @@ export function createApp(config,store){
  app.use('/api',(req,res,next)=>{if(!req.user)return res.status(401).json({error:'请先登录。'});next();});
  app.get('/api/services',(req,res)=>res.json(status(req.user)));
  app.get('/api/materials',(req,res)=>res.json(store.list('material',req.user.workspace).map(x=>({...x,url:x.kind==='image'?`/api/materials/${x.id}/file`:undefined}))));
+ app.get('/api/material-topics',(req,res)=>{
+  const workspace=req.user.workspace,groups=new Map();
+  for(const asset of store.list('material',workspace).filter(a=>a.kind==='image')){
+    const topicPath=normalizeTopicPath(imageClassification(asset).topicPath);if(!topicPath.length)continue;
+    const key=topicKey(topicPath);let group=groups.get(key);
+    if(!group){group={topicPath,years:new Set(),latestDate:null};groups.set(key,group);}
+    const date=imageTimelineDate(asset),year=imageTimelineYear(asset);if(year)group.years.add(year);
+    if(date&&(!group.latestDate||date>group.latestDate))group.latestDate=date;
+  }
+  res.json({topics:[...groups.values()].map(g=>({...g,years:[...g.years].sort((a,b)=>b.localeCompare(a))})).sort((a,b)=>a.topicPath.join('/').localeCompare(b.topicPath.join('/'),'zh-CN'))});
+ });
  const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1,fields:2}});
  app.post('/api/materials',upload.single('file'),async(req,res)=>{
   if(!req.file)throw new AppError('请选择素材文件。');
@@ -51,6 +97,10 @@ export function createApp(config,store){
   if(current.length>=200||current.reduce((sum,x)=>sum+x.size,0)>500*1024*1024)throw new AppError('当前工作空间素材容量已满，请删除不再使用的素材。',413);
   const decoded=Buffer.from(req.file.originalname,'latin1').toString('utf8');if(!decoded.includes('\uFFFD'))req.file.originalname=decoded;
   const asset=await ingestMaterial(req.file,config.uploadDir,String(req.body.description||''));
+  if(asset.kind==='image'){
+    try{asset.classification=await classifyImage(config,asset,config.uploadDir);if(asset.classification.summary){asset.description=asset.classification.summary;asset.status='ready';}}
+    catch{asset.classification={status:'failed',summary:'',topicPath:[],tags:[],eventName:'',editionLabel:'',eventDate:null,confidence:null,reviewReason:'AI 分类暂未完成，可稍后重试或手动补充。'};}
+  }
   store.put('material',asset.id,req.user.workspace,asset);res.status(201).json({...asset,url:asset.kind==='image'?`/api/materials/${asset.id}/file`:undefined});
  });
  app.get('/api/materials/:id/file',async(req,res)=>{
@@ -62,7 +112,33 @@ export function createApp(config,store){
   const a=store.get('material',req.params.id,req.user.workspace);if(!a)throw new AppError('素材不存在。',404);
   const description=String(req.body.description??a.description).slice(0,12000),text=String(req.body.text??a.text).slice(0,120000);
   const kind=a.kind==='image'?'image':(['document','terminology'].includes(req.body.kind)?req.body.kind:a.kind);
-  res.json(store.put('material',a.id,req.user.workspace,{...a,description,text,kind,status:(description.trim()||text.trim())?'ready':'needs-description'}));
+  let capturedAt=a.capturedAt||null,capturedAtSource=a.capturedAtSource||null,classification=a.classification||{status:'pending',topicPath:[],tags:[]};
+  if(req.body.capturedAt!==undefined){capturedAt=normalizeDate(req.body.capturedAt);capturedAtSource=capturedAt?(req.body.capturedAtSource==='exif'||req.body.capturedAtSource==='filename'?req.body.capturedAtSource:'manual'):null;}
+  if(req.body.classification&&typeof req.body.classification==='object'){
+    const patch=req.body.classification;
+    classification={
+      ...classification,
+      summary:String(patch.summary??classification.summary??'').slice(0,1200),
+      topicPath:normalizeTopicPath(patch.topicPath??classification.topicPath),
+      tags:Array.isArray(patch.tags)?[...new Set(patch.tags.filter(x=>typeof x==='string').map(x=>x.trim().slice(0,48)).filter(Boolean))].slice(0,16):classification.tags||[],
+      eventName:String(patch.eventName??classification.eventName??'').slice(0,120),
+      editionLabel:String(patch.editionLabel??classification.editionLabel??'').trim().slice(0,80),
+      eventDate:patch.eventDate===undefined?(classification.eventDate||null):normalizeDate(patch.eventDate),
+      status:'confirmed',confidence:1,reviewReason:'已由用户确认。',
+    };
+  }
+  res.json(store.put('material',a.id,req.user.workspace,{...a,description,text,kind,capturedAt,capturedAtSource,classification,status:(description.trim()||text.trim())?'ready':'needs-description'}));
+ });
+ app.post('/api/materials/:id/classify',async(req,res)=>{
+  const a=store.get('material',req.params.id,req.user.workspace);if(!a||a.kind!=='image')throw new AppError('图片素材不存在。',404);
+  auth.limit(`classify:${req.user.workspace}`,20,3600000);
+  try{
+    const classification=await classifyImage(config,a,config.uploadDir);
+    res.json(store.put('material',a.id,req.user.workspace,{...a,classification,description:classification.summary||a.description,status:classification.summary?'ready':a.status}));
+  }catch{
+    const classification={...(a.classification||{}),status:'failed',reviewReason:'AI 分类暂未完成，可稍后重试或手动补充。'};
+    res.json(store.put('material',a.id,req.user.workspace,{...a,classification}));
+  }
  });
  app.post('/api/materials/:id/describe',async(req,res)=>{
   const a=store.get('material',req.params.id,req.user.workspace);if(!a||a.kind!=='image')throw new AppError('图片不存在。',404);
@@ -75,6 +151,27 @@ export function createApp(config,store){
   const referenced=store.list('draft',req.user.workspace).some(d=>[d.coverAssetId,...d.sources,...d.sections.map(s=>s.imageId)].includes(a.id));
   if(referenced)throw new AppError('素材正在被草稿引用，请先删除相关草稿。',409);
   store.remove('material',a.id,req.user.workspace);await unlink(path.join(config.uploadDir,a.filename)).catch(()=>{});res.json({ok:true});
+ });
+ app.post('/api/materials/recommend',(req,res)=>{
+  const workspace=req.user.workspace,prompt=String(req.body.prompt||'').trim().slice(0,6000);
+  if(!prompt)throw new AppError('请先描述文章专题，再搜索配图。');
+  auth.limit(`recommend:${workspace}`,60,3600000);
+  const images=store.list('material',workspace).filter(a=>a.kind==='image'),topicPath=recommendationTopic(prompt,images);
+  const wantsLatest=/本届|本次|今年|当前|最近|最新/.test(prompt),wantsPast=/往期|往届|上届|上一届|历届|以前|去年|回顾|旧照/.test(prompt);
+  const scope=wantsLatest?'latest':wantsPast?'history':'any';
+  if(!topicPath)return res.json({assets:[],scope,topicPath:null});
+  let candidates=images.filter(a=>topicContains(a,topicPath));
+  const dated=candidates.map(asset=>({asset,date:imageTimelineDate(asset),year:imageTimelineYear(asset)}));
+  const latestYear=dated.reduce((latest,item)=>item.year&&item.year>latest?item.year:latest,'');
+  if(scope!=='any')candidates=dated.filter(item=>item.year&&(scope==='latest'?item.year===latestYear:item.year<latestYear)).map(item=>item.asset);
+  const ranked=candidates.map(asset=>({asset,score:recommendationScore(asset,prompt,topicPath)})).sort((a,b)=>b.score-a.score);
+  let selected=[];
+  if(scope==='history'){
+    const groups=new Map();
+    for(const item of ranked){const key=`${topicKey(imageClassification(item.asset).topicPath)}:${imageTimelineYear(item.asset)}`;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item);}
+    while(selected.length<4&&[...groups.values()].some(group=>group.length))for(const group of groups.values())if(group.length&&selected.length<4)selected.push(group.shift());
+  }else selected=ranked.slice(0,4);
+  res.json({assets:selected.map(({asset})=>({...asset,url:`/api/materials/${asset.id}/file`})),scope,topicPath});
  });
  app.get('/api/drafts',(req,res)=>res.json(store.list('draft',req.user.workspace)));
  app.post('/api/drafts/sample',(req,res)=>{
