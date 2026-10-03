@@ -102,21 +102,21 @@ const uploadUrl=`${publicUrl}/${token}`;
 writeFileSync(path.join(shareDir,'打开共享素材库.html'),`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="1;url=${escapeHtml(uploadUrl)}"><title>打开共享素材库</title><p>正在打开共享素材库。若没有跳转，请点击 <a href="${escapeHtml(uploadUrl)}">打开素材库</a>。</p></html>`,'utf8');
 writeFileSync(path.join(shareDir,'README-给协作者.md'),`# 新致杯 · 公众号内容工作台（跨设备素材测试）
 
-这是当前项目的交接文件。完整项目仍在 GitHub 仓库 \`GZH-agent-xinzhibei\`。这次测试两台设备共享同一素材库：你可以查看已有素材并上传一张图片，我这台电脑也能看到。
+这是单独发给你的试用文件。完整项目在 GitHub 仓库 \`GZH-agent-xinzhibei\` 的 \`codex/feishu\` 分支。这次测试两台设备共享飞书素材库：你可以查看已有素材并上传一张图片，我这台电脑刷新后也能看到。你无需安装项目或取得飞书密钥。
 
 请在 Codex 浏览器中打开 [共享素材库](${uploadUrl})，或打开同目录的 \`打开共享素材库.html\`。先看看已有素材，然后选择一张 JPG、PNG、WebP 图片并提交；成功后告诉我，我会在电脑端素材库页面查看。
 
-这份文件提供素材查看与上传，不开放文章、草稿、设置和删除。无需克隆仓库，也无需连接同一个 Wi-Fi。我的电脑关闭共享后，链接会失效；请不要转发此文件。
+这份文件提供素材查看与上传，不开放文章、草稿、设置和删除。无需克隆仓库，也无需连接同一个 Wi-Fi。请通过上面的网页上传；直接往飞书表格加图片不会自动补齐素材信息。我的电脑关闭共享后，链接会失效，但已上传的图片仍保存在飞书；请不要转发此文件。
 
 ## 当前项目功能
 
 - 素材库可按专题、年份和指定图片日期查找，支持上传、编辑和批量删除。
 - 图片时间优先取 EXIF，其次识别原文件名；上传时间单独记录。无法确定的日期需人工补充。
 - 桌面浏览器可登记本地文件夹，打开页面时扫描新图片；手机可从相册上传。
-- 本机默认使用 SQLite 和本地上传目录；阿里云适配器已保留，正式部署时再接入。
+- 项目默认使用 SQLite；这次共享试用已切换为飞书多维表格。阿里云适配器仍保留。
 - 文章创作、预览和草稿功能在原项目中继续使用；本次跨设备入口只开放共享素材库。
 
-以后接微信小程序或长期多人共用时，仍需部署正式的持续在线服务与账号权限。
+当前 AI 自动分类暂未接入；已有素材可按专题和图片时间推荐给文章创作使用。以后接微信小程序或长期多人共用时，仍需部署持续在线的网站与账号权限。
 `,'utf8');
 console.log(`给朋友的交接文件：${path.join(shareDir,'README-给协作者.md')}`);
 console.log(`给朋友的快捷页面：${path.join(shareDir,'打开共享素材库.html')}`);
