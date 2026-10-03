@@ -13,8 +13,8 @@
    MATERIAL_BACKEND=feishu
    FEISHU_APP_ID=cli_xxx
    FEISHU_APP_SECRET=xxx
-   FEISHU_APP_TOKEN=bascxxx
-   FEISHU_TABLE_ID=tblxxx
+   FEISHU_APP_TOKEN=表格网址中base后面的标识
+   FEISHU_TABLE_ID=表格网址中table参数
    FEISHU_SHARED_WORKSPACE=shared-materials
    ```
 
@@ -28,6 +28,6 @@
 - 飞书单次上传素材接口支持不超过 20 MB；网站上传也限制单文件 20 MB。
 - 删除素材时会删除多维表格记录。飞书没有在此接口中提供独立的附件删除操作，附件在飞书侧的保留和回收以飞书自身规则为准。记录写入失败也可能留下未关联附件，应由表格管理员定期检查。
 - 这是共享团队素材库，不提供按人员隔离和精细权限。不要把临时分享文件发给无关人员。
-- 目前没有飞书凭证，无法完成真实 API 连通验证；首次使用应先上传一张小图片，在另一台设备上刷新素材列表并打开原图。
+- 仓库不保存飞书凭证。首次在新环境接入时，应先上传一张小图片，在另一台设备上刷新素材列表并打开原图。
 
 飞书接口参考：[获取 tenant_access_token](https://open.feishu.cn/document/server-docs/authentication-management/access-token/tenant_access_token_internal)、[上传素材](https://open.feishu.cn/document/server-docs/docs/drive-v1/media/upload_all)、[下载素材](https://open.feishu.cn/document/server-docs/docs/drive-v1/media/download)、[创建记录](https://open.feishu.cn/document/server-docs/docs/bitable-v1/app-table-record/create)、[列出记录](https://open.feishu.cn/document/server-docs/docs/bitable-v1/app-table-record/list)。
