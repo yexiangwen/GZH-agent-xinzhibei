@@ -42,7 +42,31 @@ const materialCards=async()=>(await materialStore.list(workspace)).map(asset=>{
 }).join('');
 const galleryPage=async(notice='')=>`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>新致杯 · 共享素材库</title>
 <style>*{box-sizing:border-box}body{margin:0;background:#f6f8f3;color:#253d2c;font:16px system-ui,sans-serif}main{width:min(1100px,100% - 32px);margin:32px auto 64px}.eyebrow{color:#6c8b73;font-size:12px;letter-spacing:.15em;font-weight:700}h1{margin:10px 0;font-size:clamp(24px,4vw,34px)}p{line-height:1.6;color:#637369}.panel{padding:24px;border:1px solid #d6e2d3;border-radius:18px;background:white}.notice{padding:12px;border-radius:10px;background:#edf6eb;color:#27583b}input[type=file],input[type=search]{display:block;width:100%;padding:13px;border:1px solid #cbd9cb;border-radius:10px;background:#fff;font:inherit}input[type=file]{border-style:dashed}button{margin-top:14px;padding:12px 20px;border:0;border-radius:10px;background:#397954;color:white;font:inherit;font-weight:700}.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:16px;margin-top:20px}.item{overflow:hidden;border:1px solid #d9e4d8;border-radius:14px;background:white}.item img,.document{display:block;width:100%;height:170px;object-fit:cover;background:#e9efe7}.document{display:grid;place-items:center;color:#65836d}.item-body{padding:12px}.item strong{display:block;overflow-wrap:anywhere;font-size:14px}.item small{display:block;margin-top:7px;color:#708072;line-height:1.5}small{color:#7c8c80}</style>
-<main><span class="eyebrow">YOUR MATERIALS</span><h1>共享素材库</h1><p>这里展示当前已收录的素材。你上传的图片会加入同一素材库，邀请人也能在电脑端看到。</p><section class="panel">${notice?`<p class="notice">${escapeHtml(notice)}</p>`:''}<form method="post" action="/upload/${token}" enctype="multipart/form-data"><label for="photo"><strong>上传图片</strong></label><input id="photo" type="file" name="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" required><button type="submit">加入共享素材库</button></form><small>支持 JPG、PNG、WebP，单张不超过 20 MB。本次测试最多接收 10 张。</small></section><h2>全部素材</h2><input id="search" type="search" placeholder="按名称、专题或图片时间查找" aria-label="搜索共享素材"><div class="gallery">${await materialCards()||'<p>还没有上传的素材。</p>'}</div></main><script>document.querySelector('#search').addEventListener('input',e=>{const q=e.target.value.trim().toLowerCase();document.querySelectorAll('.item').forEach(item=>item.hidden=!item.dataset.search.includes(q));});</script></html>`;
+<style>.notice{font-weight:600}.notice.error,.upload-status.error{background:#fff2e9;color:#9c4f25}.upload-status{margin:12px 0 0;padding:10px 12px;border-radius:10px;background:#edf6eb;color:#27583b;font-size:14px}.upload-status:empty{display:none}button:disabled{opacity:.75;cursor:wait}.upload-spinner{display:inline-block;width:17px;height:17px;margin-right:6px;vertical-align:-3px;border:2px solid #ffffff88;border-top-color:#fff;border-radius:50%;animation:upload-spin .8s linear infinite}@keyframes upload-spin{to{transform:rotate(360deg)}}</style>
+<main><span class="eyebrow">YOUR MATERIALS</span><h1>共享素材库</h1><p>这里展示当前已收录的素材。你上传的图片会加入同一素材库，邀请人也能在电脑端看到。</p><section class="panel">${notice?`<p class="notice ${notice.startsWith('上传成功')?'success':'error'}" role="status">${escapeHtml(notice)}</p>`:''}<form id="upload-form" method="post" action="/upload/${token}" enctype="multipart/form-data"><label for="photo"><strong>上传图片</strong></label><input id="photo" type="file" name="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" required><button id="upload-submit" type="submit">加入共享素材库</button></form><p id="upload-status" class="upload-status" role="status" aria-live="polite"></p><small>支持 JPG、PNG、WebP，单张不超过 20 MB。本次测试最多接收 10 张。</small></section><h2>全部素材</h2><input id="search" type="search" placeholder="按名称、专题或图片时间查找" aria-label="搜索共享素材"><div class="gallery">${await materialCards()||'<p>还没有上传的素材。</p>'}</div></main>
+<script>
+document.querySelector('#search').addEventListener('input',e=>{const q=e.target.value.trim().toLowerCase();document.querySelectorAll('.item').forEach(item=>item.hidden=!item.dataset.search.includes(q));});
+const form=document.querySelector('#upload-form'),photo=document.querySelector('#photo'),button=document.querySelector('#upload-submit'),status=document.querySelector('#upload-status');
+form.addEventListener('submit',async event=>{
+  if(!window.fetch||!window.FormData)return;
+  event.preventDefault();
+  const file=photo.files[0];if(!file)return;
+  if(file.size>20*1024*1024){status.className='upload-status error';status.textContent='图片不能超过 20 MB，请选择较小的图片。';return;}
+  button.disabled=true;button.innerHTML='<span class="upload-spinner" aria-hidden="true"></span>正在上传…';
+  status.className='upload-status';status.textContent='正在上传 '+file.name+'，请勿关闭页面…';
+  try{
+    const response=await fetch(form.action,{method:'POST',body:new FormData(form),headers:{Accept:'application/json'}});
+    const data=response.headers.get('content-type')?.includes('application/json')?await response.json():null;
+    if(!response.ok||!data?.ok)throw new Error(data?.error||'连接中断或上传未完成（HTTP '+response.status+'）。请刷新素材列表确认后再重试。');
+    status.textContent='上传成功，图片已加入共享素材库。';
+    window.location.assign('/${token}?uploaded=1');
+  }catch(error){
+    status.className='upload-status error';
+    status.textContent=error instanceof TypeError?'连接中断，上传结果暂不确定。请刷新素材列表确认后再重试，避免重复上传。':error.message||'上传失败，请重试。';
+    button.disabled=false;button.textContent='加入共享素材库';
+  }
+});
+</script></html>`;
 const sameToken=value=>{
   if(typeof value!=='string')return false;
   const a=Buffer.from(value),b=Buffer.from(token);
@@ -62,9 +86,13 @@ const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*102
   if(!allowedExtensions.has(path.extname(file.originalname).toLowerCase()))return done(new Error('只接受 JPG、PNG 或 WebP 图片。'));
   done(null,true);
 }});
+const wantsJson=req=>req.accepts(['json','html'])==='json';
+const uploadFailure=async(req,res,status,message)=>wantsJson(req)
+  ?res.status(status).json({ok:false,error:message})
+  :res.status(status).type('html').send(await galleryPage(message));
 app.post('/upload/:token',(req,res,next)=>sameToken(req.params.token)?next():res.sendStatus(404),upload.single('file'),async(req,res)=>{
-  if(!req.file)return res.status(400).type('html').send(await galleryPage('请选择图片后再上传。'));
-  if(uploaded>=10)return res.status(429).type('html').send(await galleryPage('本次测试已收到 10 张图片，请联系邀请人。'));
+  if(!req.file)return uploadFailure(req,res,400,'请选择图片后再上传。');
+  if(uploaded>=10)return uploadFailure(req,res,429,'本次测试已收到 10 张图片，请联系邀请人。');
   try{
     const assets=await materialStore.list(workspace);
     const total=assets.reduce((size,asset)=>size+asset.size,0);
@@ -72,10 +100,14 @@ app.post('/upload/:token',(req,res,next)=>sameToken(req.params.token)?next():res
     const asset=await ingestMaterial(req.file,storage);
     try{await materialStore.put(asset.id,workspace,asset);}catch(error){await storage.remove(asset.filename).catch(()=>{});throw error;}
     uploaded++;
+    if(wantsJson(req))return res.json({ok:true});
     res.redirect(303,`/${token}?uploaded=1`);
-  }catch(error){res.status(400).type('html').send(await galleryPage(error.message||'上传失败，请重试。'));}
+  }catch(error){return uploadFailure(req,res,400,error.message||'上传失败，请重试。');}
 });
-app.use((_error,_req,res,_next)=>res.status(400).type('html').send('<p>素材库暂时不可用，请稍后重试。</p>'));
+app.use((error,req,res,_next)=>{
+  const message=error instanceof multer.MulterError&&error.code==='LIMIT_FILE_SIZE'?'图片不能超过 20 MB。':error.message||'素材库暂时不可用，请稍后重试。';
+  uploadFailure(req,res,400,message).catch(()=>res.status(500).end());
+});
 app.use((_req,res)=>res.sendStatus(404));
 
 const server=app.listen(port,'127.0.0.1');
@@ -104,7 +136,7 @@ writeFileSync(path.join(shareDir,'README-给协作者.md'),`# 新致杯 · 公�
 
 这是单独发给你的试用文件。完整项目在 GitHub 仓库 \`GZH-agent-xinzhibei\` 的 \`codex/feishu\` 分支。这次测试两台设备共享飞书素材库：你可以查看已有素材并上传一张图片，我这台电脑刷新后也能看到。你无需安装项目或取得飞书密钥。
 
-请在 Codex 浏览器中打开 [共享素材库](${uploadUrl})，或打开同目录的 \`打开共享素材库.html\`。先看看已有素材，然后选择一张 JPG、PNG、WebP 图片并提交；成功后告诉我，我会在电脑端素材库页面查看。
+请在手机或电脑浏览器中打开 [共享素材库](${uploadUrl})，Codex 浏览器也可以使用；或打开同目录的 \`打开共享素材库.html\`。先看看已有素材，然后选择一张 JPG、PNG、WebP 图片并提交；页面显示“上传成功”后告诉我，我会在电脑端素材库页面查看。
 
 这份文件提供素材查看与上传，不开放文章、草稿、设置和删除。无需克隆仓库，也无需连接同一个 Wi-Fi。请通过上面的网页上传；直接往飞书表格加图片不会自动补齐素材信息。我的电脑关闭共享后，链接会失效，但已上传的图片仍保存在飞书；请不要转发此文件。
 
