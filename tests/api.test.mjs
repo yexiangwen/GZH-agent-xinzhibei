@@ -36,6 +36,18 @@ test('unsafe origin is refused before a local demo session is issued',async()=>{
  const f=await fixture();try{assert.equal((await fetch(f.url+'/api/auth/demo',{method:'POST',headers:{Origin:'https://evil.example'}})).status,403);}finally{await f.close();}
 });
 
+test('SMTP setup is local only and never returns or stores a plaintext password',async()=>{
+ const f=await fixture();try{
+ const body={host:'smtp.example.com',port:465,user:'sender@example.com',from:'sender@example.com',password:'smtp-private-secret'};
+ const response=await fetch(f.url+'/api/mail-settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ assert.equal(response.status,200);assert.equal((await response.json()).configured,true);
+ const state=await fetch(f.url+'/api/mail-settings');assert.equal((await state.text()).includes(body.password),false);
+ assert.equal(JSON.stringify(f.store.list('mail-settings','server')).includes(body.password),false);
+ const blocked=await fetch(f.url+'/api/mail-settings',{headers:{'X-Forwarded-For':'203.0.113.1'}});assert.equal(blocked.status,403);
+ const bootstrap=await fetch(f.url+'/api/bootstrap');assert.equal((await bootstrap.json()).services.email,true);
+ }finally{await f.close();}
+});
+
 test('manual edits persist, refresh risks, validate content and protect workspace and revision',async()=>{
  const f=await fixture();try{
  const login=await fetch(f.url+'/api/auth/demo',{method:'POST'}),cookie=login.headers.get('set-cookie').split(';')[0];

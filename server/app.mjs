@@ -1,6 +1,6 @@
 import express from 'express';
 import multer from 'multer';
-import nodemailer from 'nodemailer';
+import { createMailSettings } from './mail-settings.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFile,unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -17,8 +17,8 @@ import { mountModelSettingsRoutes } from './model-settings-routes.mjs';
 export function createApp(config,store){
  const app=express();app.disable('x-powered-by');
  const cookieName='studio_session',secure=config.origin?.startsWith('https:');
- const mail=config.smtpHost?nodemailer.createTransport({host:config.smtpHost,port:config.smtpPort||587,secure:config.smtpPort===465,auth:config.smtpUser?{user:config.smtpUser,pass:config.smtpPass}:undefined,connectionTimeout:15000,socketTimeout:20000}):null;
- const auth=createAuth(store,config,mail?async(email,code)=>mail.sendMail({from:config.smtpFrom,to:email,subject:'内容工作台 · 登录验证码',text:`你的登录验证码是 ${code}，10 分钟内有效。如非本人操作，请忽略此邮件。`}):null);
+ const mail=createMailSettings(store,config);
+ const auth=createAuth(store,config,(email,code)=>mail.send(email,code));
  const wechat=createWechat(config,store),inspiration=createInspiration(config,store),generating=new Set(),modelSettings=createModelSettings(store,config);
  app.locals.inspiration=inspiration;
  app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin'});next();});
@@ -38,13 +38,17 @@ export function createApp(config,store){
  const setSession=(res,s)=>res.cookie(cookieName,s.token,{httpOnly:true,sameSite:'strict',secure,maxAge:7*86400000,path:'/'});
  const status=user=>{
   let model={},modelError=null;if(user){try{model=modelSettings.resolve(user.workspace);}catch(e){modelError=e.message;}}
-  return {mode:config.mode,ai:modelReady(model),vision:Boolean(model.visionModel&&modelReady(model)),provider:model.provider||null,modelError,email:Boolean(mail),wechat:wechat.ready(user),search:Boolean(config.tavilyKey),accountName:config.wechatName||'品牌公众号',model:model.aiModel||null};
+  return {mode:config.mode,ai:modelReady(model),vision:Boolean(model.visionModel&&modelReady(model)),provider:model.provider||null,modelError,email:mail.read().configured,wechat:wechat.ready(user),search:Boolean(config.tavilyKey),accountName:config.wechatName||'品牌公众号',model:model.aiModel||null};
  };
  app.get('/api/bootstrap',(req,res)=>res.json({user:req.user,services:status(req.user),sampleArticle,sampleMaterials,season:seasonAt()}));
  app.post('/api/auth/demo',(req,res)=>{auth.limit(`demo:${req.ip}`,30,600000);const s=auth.demo();setSession(res,s);res.json({email:s.email,workspace:s.workspace});});
- app.post('/api/auth/code',async(req,res)=>{res.json(await auth.send(req.body.email,req.ip));});
+ app.post('/api/auth/code',async(req,res)=>{if(!mail.read().configured)throw new AppError('邮件服务尚未配置，请先配置 SMTP。',503);res.json(await auth.send(req.body.email,req.ip));});
  app.post('/api/auth/verify',(req,res)=>{auth.limit(`verify-ip:${req.ip}`,60,600000);const s=auth.verify(req.body.email,req.body.code);setSession(res,s);res.json({email:s.email,workspace:s.workspace});});
  app.post('/api/auth/logout',(req,res)=>{auth.logout(req.token);res.clearCookie(cookieName,{httpOnly:true,sameSite:'strict',secure,path:'/'});res.json({ok:true});});
+ const localAdmin=(req,res,next)=>{if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)||!['127.0.0.1','localhost'].includes(req.hostname)||req.headers.forwarded||req.headers['x-forwarded-for'])return res.status(403).json({error:'邮件服务只能在服务器本机配置。'});next();};
+ app.get('/api/mail-settings',localAdmin,(req,res)=>res.json(mail.read()));
+ app.put('/api/mail-settings',localAdmin,(req,res)=>{auth.limit(`mail-save:${req.ip}`,30,600000);res.json(mail.save(req.body));});
+ app.post('/api/mail-settings/test',localAdmin,async(req,res)=>{auth.limit(`mail-test:${req.ip}`,5,600000);res.json(await mail.test());});
  app.use('/api',(req,res,next)=>{if(!req.user)return res.status(401).json({error:'请先登录。'});next();});
  mountModelSettingsRoutes(app,modelSettings,auth);
  app.get('/api/services',(req,res)=>res.json(status(req.user)));

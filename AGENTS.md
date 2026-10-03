@@ -13,3 +13,9 @@ Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts
 Allow manual editing of article titles, digests, section headings and body text using the existing visual style. Saving updates local drafts and recomputes content risks. Editing a synced article creates a separate local draft and preserves the original WeChat record. Keep existing material references and missing-fact reminders during text editing.
 
 Model settings support Anthropic, OpenAI, DeepSeek and GLM with separately saved API keys, root URLs, writing models and optional vision models. Users choose one active provider. Save encrypted credentials per workspace on the server, never echo keys, and apply settings without restart. Support compatible custom proxy URLs and distinguish saved configuration from a successful real connection test.
+
+## Product decisions · 2026-10-03
+
+Complete real email verification login with a local server SMTP configuration form and connection test. SMTP is server-wide, with encrypted credentials that never return to the browser and changes applied without restart. Restrict configuration to direct localhost access. Keep account workspaces isolated and distinguish saved SMTP configuration, successful connection verification, and actual receipt of a login code.
+
+SMTP configuration and connection testing are developer-only operations. Do not render the mail-service configuration panel or SMTP setup instructions in user-facing settings or login flows. Preserve existing server configuration and email verification login.
