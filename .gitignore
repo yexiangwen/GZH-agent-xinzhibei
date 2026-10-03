@@ -6,3 +6,4 @@ dist/
 !.env.example
 .browser-profile/
 *.log
+artifacts/email-login-source.zip
