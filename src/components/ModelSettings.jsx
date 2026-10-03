@@ -2,6 +2,7 @@ import { useEffect,useRef,useState } from 'react';
 import { Robot,CheckCircle,WarningCircle,ArrowClockwise } from '@phosphor-icons/react';
 import { api,dateTime } from '../api.js';
 import { Busy } from './Shared.jsx';
+import { modelOptions } from '../model-catalog.mjs';
 
 const names={anthropic:'Anthropic',openai:'OpenAI',deepseek:'DeepSeek',glm:'GLM（智谱）'};
 export function ModelSettings({onChanged}){
@@ -37,7 +38,8 @@ export function ModelSettings({onChanged}){
     <form className="model-settings-form" onSubmit={save} autoComplete="off"><fieldset disabled={busy}>
      <label>API 地址<input type="url" aria-label="API 地址" value={fields.baseUrl} maxLength={2048} required onChange={e=>update('baseUrl',e.target.value)}/><small>填写接口根地址，不包含 /{provider==='anthropic'?'messages':'chat/completions'}。代理需兼容 {provider==='anthropic'?'Anthropic Messages':'Chat Completions'} 协议。</small></label>
      <label>API Key<input type="password" aria-label="API Key" autoComplete="new-password" value={fields.apiKey} maxLength={4096} placeholder={saved.keyConfigured?'已配置，留空保留原密钥':'输入此供应商的 API Key'} onChange={e=>update('apiKey',e.target.value)}/><small>{saved.keyConfigured?'密钥已加密保存，页面不回显。填写新值可替换。':'密钥只提交到本地服务端，加密保存。'}</small></label>
-     <div className="model-field-grid"><label>文章模型名<input aria-label="文章模型名" value={fields.model} maxLength={200} required placeholder="填写账号可用的模型 ID" onChange={e=>update('model',e.target.value)}/></label><label>图片理解模型名（可选）<input aria-label="图片理解模型名" value={fields.visionModel} maxLength={200} placeholder="留空则手动补充图片说明" onChange={e=>update('visionModel',e.target.value)}/></label></div>
+     <div className="model-field-grid"><label>文章模型<select aria-label="文章模型" value={fields.model} required onChange={e=>update('model',e.target.value)}><option value="" disabled>请选择文章模型</option>{modelOptions(provider,'text',saved.model).map(row=><option key={row.id} value={row.id}>{row.label}</option>)}</select><small>模型 ID：{fields.model||'尚未选择'}</small></label><label>图片理解模型（可选）<select aria-label="图片理解模型" value={fields.visionModel} onChange={e=>update('visionModel',e.target.value)}>{modelOptions(provider,'vision',saved.visionModel).map(row=><option key={row.id} value={row.id}>{row.label}</option>)}</select><small>{fields.visionModel?`模型 ID：${fields.visionModel}`:'不调用图片模型，手动补充图片说明。'}</small></label></div>
+     <p className="helper">预设型号按供应商分别列出，实际可用性以账号权限和测试连接为准。之前保存的其他型号会保留在选项中。</p>
      <div className="model-buttons"><button type="submit" className="primary" disabled={!dirty}>{busy?<Busy text="处理中…"/>:'保存配置'}</button><button type="button" className="secondary" disabled={!ready||dirty} onClick={()=>action(`/model-settings/providers/${provider}/test`,'POST',{revision:data.revision},'连接测试已完成，请查看结果。')}>测试连接</button><button type="button" className="secondary" disabled={!ready||dirty||data.activeProvider===provider} onClick={()=>action('/model-settings/active','PUT',{provider,revision:data.revision},`已启用 ${names[provider]}。`)}>设为当前使用</button>{saved.keyConfigured&&<button type="button" className="text-button" disabled={dirty} onClick={()=>setPending({kind:'clear'})}>清除密钥</button>}</div>
     </fieldset></form>
     <p className="helper">测试连接会向上方地址发送一次少量请求，可能产生 API 用量，不发送文章或素材。图片模型需另行具备图片理解能力。</p>

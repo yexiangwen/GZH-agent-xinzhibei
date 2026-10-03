@@ -36,6 +36,17 @@ test('unsafe origin is refused before a local demo session is issued',async()=>{
  const f=await fixture();try{assert.equal((await fetch(f.url+'/api/auth/demo',{method:'POST',headers:{Origin:'https://evil.example'}})).status,403);}finally{await f.close();}
 });
 
+test('explicit loopback proxy configuration preserves distinct client rate limits',async()=>{
+ const store=createStore(':memory:');const app=createApp({mode:'demo',secret:'test',origin:'http://localhost:4173',trustProxy:true},store);
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
+ try{
+ const url=`http://127.0.0.1:${server.address().port}`;
+ for(const ip of ['203.0.113.1','203.0.113.2'])assert.equal((await fetch(url+'/api/auth/demo',{method:'POST',headers:{'X-Forwarded-For':ip}})).status,200);
+ const rows=store.db.prepare("SELECT key FROM limits WHERE key LIKE 'demo:%'").all().map(r=>r.key);
+ assert.deepEqual(rows.sort(),['demo:203.0.113.1','demo:203.0.113.2']);
+ }finally{await new Promise(r=>server.close(r));store.close();}
+});
+
 test('SMTP setup is local only and never returns or stores a plaintext password',async()=>{
  const f=await fixture();try{
  const body={host:'smtp.example.com',port:465,user:'sender@example.com',from:'sender@example.com',password:'smtp-private-secret'};

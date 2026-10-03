@@ -16,6 +16,7 @@ import { mountModelSettingsRoutes } from './model-settings-routes.mjs';
 
 export function createApp(config,store){
  const app=express();app.disable('x-powered-by');
+ if(config.trustProxy)app.set('trust proxy','loopback');
  const cookieName='studio_session',secure=config.origin?.startsWith('https:');
  const mail=createMailSettings(store,config);
  const auth=createAuth(store,config,(email,code)=>mail.send(email,code));
