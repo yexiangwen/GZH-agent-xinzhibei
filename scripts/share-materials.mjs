@@ -21,6 +21,7 @@ const token=randomBytes(32).toString('hex');
 const workspace='demo-workspace';
 const allowedExtensions=new Set(['.jpg','.jpeg','.png','.webp']);
 let uploaded=0;
+let sharedPageUrl='';
 
 if(!existsSync(tunnelProgram))throw new Error(`缺少临时连接程序：${tunnelProgram}`);
 if(!Number.isInteger(port)||port<1024||port>65535)throw new Error('MATERIAL_SHARE_PORT 必须是可用端口。');
@@ -33,6 +34,10 @@ await storage.initialize();
 await materialStore.initialize?.();
 
 const escapeHtml=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const desktopLauncher=url=>{
+  if(!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com\/[a-f0-9]{64}$/.test(url))throw new Error('共享链接无效。');
+  return `@echo off\r\nsetlocal\r\nset "PAGE=${url}"\r\nset "EDGE=%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe"\r\nif not exist "%EDGE%" set "EDGE=%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe"\r\nif not exist "%EDGE%" (\r\n  echo 没有找到 Microsoft Edge，请联系分享者。\r\n  pause\r\n  exit /b 1\r\n)\r\nstart "" "%EDGE%" --user-data-dir="%TEMP%\\xinzhibei-materials-direct" --no-proxy-server --new-window "%PAGE%"\r\n`;
+};
 const materialCards=async()=>(await materialStore.list(workspace)).map(asset=>{
   const topic=Array.isArray(asset.classification?.topicPath)?asset.classification.topicPath.join(' / '):'';
   const date=asset.capturedAt?`图片时间 ${asset.capturedAt}`:'图片时间待补充';
@@ -43,7 +48,7 @@ const materialCards=async()=>(await materialStore.list(workspace)).map(asset=>{
 const galleryPage=async(notice='')=>`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>新致杯 · 共享素材库</title>
 <style>*{box-sizing:border-box}body{margin:0;background:#f6f8f3;color:#253d2c;font:16px system-ui,sans-serif}main{width:min(1100px,100% - 32px);margin:32px auto 64px}.eyebrow{color:#6c8b73;font-size:12px;letter-spacing:.15em;font-weight:700}h1{margin:10px 0;font-size:clamp(24px,4vw,34px)}p{line-height:1.6;color:#637369}.panel{padding:24px;border:1px solid #d6e2d3;border-radius:18px;background:white}.notice{padding:12px;border-radius:10px;background:#edf6eb;color:#27583b}input[type=file],input[type=search]{display:block;width:100%;padding:13px;border:1px solid #cbd9cb;border-radius:10px;background:#fff;font:inherit}input[type=file]{border-style:dashed}button{margin-top:14px;padding:12px 20px;border:0;border-radius:10px;background:#397954;color:white;font:inherit;font-weight:700}.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:16px;margin-top:20px}.item{overflow:hidden;border:1px solid #d9e4d8;border-radius:14px;background:white}.item img,.document{display:block;width:100%;height:170px;object-fit:cover;background:#e9efe7}.document{display:grid;place-items:center;color:#65836d}.item-body{padding:12px}.item strong{display:block;overflow-wrap:anywhere;font-size:14px}.item small{display:block;margin-top:7px;color:#708072;line-height:1.5}small{color:#7c8c80}</style>
 <style>.notice{font-weight:600}.notice.error,.upload-status.error{background:#fff2e9;color:#9c4f25}.upload-status{margin:12px 0 0;padding:10px 12px;border-radius:10px;background:#edf6eb;color:#27583b;font-size:14px}.upload-status:empty{display:none}button:disabled{opacity:.75;cursor:wait}.upload-spinner{display:inline-block;width:17px;height:17px;margin-right:6px;vertical-align:-3px;border:2px solid #ffffff88;border-top-color:#fff;border-radius:50%;animation:upload-spin .8s linear infinite}@keyframes upload-spin{to{transform:rotate(360deg)}}</style>
-<main><span class="eyebrow">YOUR MATERIALS</span><h1>共享素材库</h1><p>这里展示当前已收录的素材。你上传的图片会加入同一素材库，邀请人也能在电脑端看到。</p><section class="panel">${notice?`<p class="notice ${notice.startsWith('上传成功')?'success':'error'}" role="status">${escapeHtml(notice)}</p>`:''}<form id="upload-form" method="post" action="/upload/${token}" enctype="multipart/form-data"><label for="photo"><strong>上传图片</strong></label><input id="photo" type="file" name="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" required><button id="upload-submit" type="submit">加入共享素材库</button></form><p id="upload-status" class="upload-status" role="status" aria-live="polite"></p><small>支持 JPG、PNG、WebP，单张不超过 20 MB。本次测试最多接收 10 张。</small></section><h2>全部素材</h2><input id="search" type="search" placeholder="按名称、专题或图片时间查找" aria-label="搜索共享素材"><div class="gallery">${await materialCards()||'<p>还没有上传的素材。</p>'}</div></main>
+<main><span class="eyebrow">YOUR MATERIALS</span><h1>共享素材库</h1><p>这里展示当前已收录的素材。你上传的图片会加入同一素材库，邀请人也能在电脑端看到。</p><section class="panel">${notice?`<p class="notice ${notice.startsWith('上传成功')?'success':'error'}" role="status">${escapeHtml(notice)}</p>`:''}<form id="upload-form" method="post" action="/upload/${token}" enctype="multipart/form-data"><label for="photo"><strong>上传图片</strong></label><input id="photo" type="file" name="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" required><button id="upload-submit" type="submit">加入共享素材库</button></form><p id="upload-status" class="upload-status" role="status" aria-live="polite"></p><small>支持 JPG、PNG、WebP，单张不超过 20 MB。本次测试最多接收 10 张。</small><p><a href="/desktop/${token}" download="打开共享素材库-电脑直连.cmd">电脑上传卡住？下载 Windows 直连入口</a>。它会在独立的 Edge 窗口打开素材库，不修改系统代理设置。</p></section><h2>全部素材</h2><input id="search" type="search" placeholder="按名称、专题或图片时间查找" aria-label="搜索共享素材"><div class="gallery">${await materialCards()||'<p>还没有上传的素材。</p>'}</div></main>
 <script>
 document.querySelector('#search').addEventListener('input',e=>{const q=e.target.value.trim().toLowerCase();document.querySelectorAll('.item').forEach(item=>item.hidden=!item.dataset.search.includes(q));});
 const form=document.querySelector('#upload-form'),photo=document.querySelector('#photo'),button=document.querySelector('#upload-submit'),status=document.querySelector('#upload-status');
@@ -62,7 +67,7 @@ form.addEventListener('submit',async event=>{
     window.location.assign('/${token}?uploaded=1');
   }catch(error){
     status.className='upload-status error';
-    status.textContent=error instanceof TypeError?'连接中断，上传结果暂不确定。请刷新素材列表确认后再重试，避免重复上传。':error.message||'上传失败，请重试。';
+    status.textContent=error instanceof TypeError?'连接中断，上传结果暂不确定。请先刷新素材列表确认；电脑仍无法上传时，使用上方的 Windows 直连入口。':error.message||'上传失败，请重试。';
     button.disabled=false;button.textContent='加入共享素材库';
   }
 });
@@ -75,7 +80,21 @@ const sameToken=value=>{
 
 const app=express();app.disable('x-powered-by');
 app.use((_req,res,next)=>{res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});next();});
+app.use((req,res,next)=>{
+  if(!req.path.startsWith('/upload/'))return next();
+  const requestId=randomBytes(4).toString('hex');
+  const started=Date.now();
+  console.log(`共享上传 ${requestId}：请求到达，Content-Length ${req.headers['content-length']||'未知'}`);
+  req.once('aborted',()=>console.warn(`共享上传 ${requestId}：客户端中断，${Date.now()-started} ms`));
+  res.once('finish',()=>console.log(`共享上传 ${requestId}：响应 ${res.statusCode}，${Date.now()-started} ms`));
+  next();
+});
 app.get('/:token',async(req,res)=>sameToken(req.params.token)?res.type('html').send(await galleryPage(req.query.uploaded?'上传成功，图片已加入共享素材库。':'')):res.sendStatus(404));
+app.get('/desktop/:token',(req,res)=>{
+  if(!sameToken(req.params.token)||!sharedPageUrl)return res.sendStatus(404);
+  res.set('Content-Disposition','attachment; filename="materials-direct.cmd"');
+  res.type('application/octet-stream').send(desktopLauncher(sharedPageUrl));
+});
 app.get('/image/:token/:id',async(req,res)=>{
   if(!sameToken(req.params.token))return res.sendStatus(404);
   const asset=await materialStore.get(req.params.id,workspace);
@@ -113,7 +132,7 @@ app.use((_req,res)=>res.sendStatus(404));
 const server=app.listen(port,'127.0.0.1');
 await new Promise((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject);});
 console.log(`共享素材库的本机入口已启动：http://127.0.0.1:${port}`);
-const tunnel=spawn(tunnelProgram,['tunnel','--url',`http://127.0.0.1:${port}`],{cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe']});
+const tunnel=spawn(tunnelProgram,['tunnel','--protocol','http2','--url',`http://127.0.0.1:${port}`],{cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe']});
 let finished=false;
 const stop=()=>{if(finished)return;finished=true;tunnel.kill();server.close();materialStore.close?.();store.close();};
 process.on('SIGINT',stop);process.on('SIGTERM',stop);
@@ -131,12 +150,15 @@ const publicUrl=await new Promise((resolve,reject)=>{
 }).catch(error=>{stop();throw error;});
 
 const uploadUrl=`${publicUrl}/${token}`;
+sharedPageUrl=uploadUrl;
 writeFileSync(path.join(shareDir,'打开共享素材库.html'),`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="1;url=${escapeHtml(uploadUrl)}"><title>打开共享素材库</title><p>正在打开共享素材库。若没有跳转，请点击 <a href="${escapeHtml(uploadUrl)}">打开素材库</a>。</p></html>`,'utf8');
 writeFileSync(path.join(shareDir,'README-给协作者.md'),`# 新致杯 · 公众号内容工作台（跨设备素材测试）
 
 这是单独发给你的试用文件。完整项目在 GitHub 仓库 \`GZH-agent-xinzhibei\` 的 \`codex/feishu\` 分支。这次测试两台设备共享飞书素材库：你可以查看已有素材并上传一张图片，我这台电脑刷新后也能看到。你无需安装项目或取得飞书密钥。
 
 请在手机或电脑浏览器中打开 [共享素材库](${uploadUrl})，Codex 浏览器也可以使用；或打开同目录的 \`打开共享素材库.html\`。先看看已有素材，然后选择一张 JPG、PNG、WebP 图片并提交；页面显示“上传成功”后告诉我，我会在电脑端素材库页面查看。
+
+如果电脑浏览器上传时一直显示“正在上传”或“连接中断”，请下载 [Windows 电脑直连入口](${publicUrl}/desktop/${token}) 并打开。它只为素材库启动一个独立 Edge 窗口，绕过电脑代理，不更改系统设置；上传成功后即可关闭这个窗口。手机继续使用上面的普通链接。
 
 这份文件提供素材查看与上传，不开放文章、草稿、设置和删除。无需克隆仓库，也无需连接同一个 Wi-Fi。请通过上面的网页上传；直接往飞书表格加图片不会自动补齐素材信息。我的电脑关闭共享后，链接会失效，但已上传的图片仍保存在飞书；请不要转发此文件。
 

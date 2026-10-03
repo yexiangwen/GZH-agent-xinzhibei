@@ -16,6 +16,7 @@ Give the material library a direct mobile web entry at `/materials` so a future 
 
 For the immediate two-device prototype, the user wants to send a single handoff file to a collaborator using Codex. The collaborator must see the existing shared materials and upload an image from another network; this computer must then show the new image. Until the formal cloud service is ready, expose only material viewing and image upload through a temporary token-protected link. Do not expose articles, drafts, settings, deletion, or the full demo workspace. This is a short test, not the long-term Mini Program backend.
 On both desktop and mobile, show an obvious uploading indicator while a material is being sent and a clear success or actionable failure message afterward. If a temporary connection drops and the upload result is uncertain, ask the user to refresh the material list before retrying to avoid duplicates.
+Verify shared uploads with a real desktop browser as well as a phone; command-line requests alone do not establish browser compatibility. For this temporary Cloudflare link, offer a Windows browser entry that bypasses a desktop proxy without changing system-wide proxy settings when proxy-mediated uploads hang.
 
 When implementing from a selected generated mock, treat that image as the source of truth for layout, component anatomy, density, spacing, color, typography, visible content, and hierarchy.
 
