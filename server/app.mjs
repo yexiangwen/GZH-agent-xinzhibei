@@ -1,12 +1,13 @@
 import express from 'express';
 import multer from 'multer';
 import nodemailer from 'nodemailer';
-import { randomUUID } from 'node:crypto';
-import { readFile,unlink } from 'node:fs/promises';
+import { randomUUID,createHash } from 'node:crypto';
 import path from 'node:path';
 import { AppError,inspectArticle,renderArticle,escapeHtml } from './domain.mjs';
 import { createAuth } from './auth.mjs';
 import { ingestMaterial,describeImage,classifyImage } from './materials.mjs';
+import { createLocalMaterialStorage } from './materialStorage.mjs';
+import { createSqliteMaterialRepository } from './materialRepository.mjs';
 import { modelReady,generateArticle } from './providers.mjs';
 import { createWechat,syncDraft } from './wechat.mjs';
 import { createInspiration,seasonAt } from './inspiration.mjs';
@@ -22,7 +23,7 @@ const normalizeDate=value=>{
 };
 const topicKey=topicPath=>JSON.stringify(normalizeTopicPath(topicPath));
 const imageClassification=asset=>asset.classification||{};
-const imageTimelineDate=asset=>asset.capturedAt||imageClassification(asset).eventDate||null;
+const imageTimelineDate=asset=>asset.capturedAt||null;
 const imageTimelineYear=asset=>imageTimelineDate(asset)?.slice(0,4)||'';
 const topicContains=(asset,topicPath)=>{
   const path=normalizeTopicPath(imageClassification(asset).topicPath);
@@ -49,10 +50,12 @@ function recommendationScore(asset,prompt,topicPath){
 
 export function createApp(config,store){
  const app=express();app.disable('x-powered-by');
+ const storage=config.storage||createLocalMaterialStorage(config.uploadDir);
+ const materialStore=config.materialStore||createSqliteMaterialRepository(store);
  const cookieName='studio_session',secure=config.origin?.startsWith('https:');
  const mail=config.smtpHost?nodemailer.createTransport({host:config.smtpHost,port:config.smtpPort||587,secure:config.smtpPort===465,auth:config.smtpUser?{user:config.smtpUser,pass:config.smtpPass}:undefined,connectionTimeout:15000,socketTimeout:20000}):null;
  const auth=createAuth(store,config,mail?async(email,code)=>mail.sendMail({from:config.smtpFrom,to:email,subject:'内容工作台 · 登录验证码',text:`你的登录验证码是 ${code}，10 分钟内有效。如非本人操作，请忽略此邮件。`}):null);
- const wechat=createWechat(config,store),inspiration=createInspiration(config,store),generating=new Set();
+ const wechat=createWechat({...config,storage},store,materialStore),inspiration=createInspiration(config,store),generating=new Set();
  app.locals.inspiration=inspiration;
  app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin'});next();});
  app.use('/api',(req,res,next)=>{
@@ -77,10 +80,10 @@ export function createApp(config,store){
  app.post('/api/auth/logout',(req,res)=>{auth.logout(req.token);res.clearCookie(cookieName,{httpOnly:true,sameSite:'strict',secure,path:'/'});res.json({ok:true});});
  app.use('/api',(req,res,next)=>{if(!req.user)return res.status(401).json({error:'请先登录。'});next();});
  app.get('/api/services',(req,res)=>res.json(status(req.user)));
- app.get('/api/materials',(req,res)=>res.json(store.list('material',req.user.workspace).map(x=>({...x,url:x.kind==='image'?`/api/materials/${x.id}/file`:undefined}))));
- app.get('/api/material-topics',(req,res)=>{
+ app.get('/api/materials',async(req,res)=>res.json((await materialStore.list(req.user.workspace)).map(x=>({...x,url:x.kind==='image'?`/api/materials/${x.id}/file`:undefined}))));
+ app.get('/api/material-topics',async(req,res)=>{
   const workspace=req.user.workspace,groups=new Map();
-  for(const asset of store.list('material',workspace).filter(a=>a.kind==='image')){
+  for(const asset of (await materialStore.list(workspace)).filter(a=>a.kind==='image')){
     const topicPath=normalizeTopicPath(imageClassification(asset).topicPath);if(!topicPath.length)continue;
     const key=topicKey(topicPath);let group=groups.get(key);
     if(!group){group={topicPath,years:new Set(),latestDate:null};groups.set(key,group);}
@@ -90,26 +93,82 @@ export function createApp(config,store){
   res.json({topics:[...groups.values()].map(g=>({...g,years:[...g.years].sort((a,b)=>b.localeCompare(a))})).sort((a,b)=>a.topicPath.join('/').localeCompare(b.topicPath.join('/'),'zh-CN'))});
  });
  const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1,fields:2}});
+ const materialsFor=workspace=>materialStore.list(workspace);
+ const draftReferences=assetId=>config.materialBackend==='feishu'
+  ?store.db.prepare("SELECT data FROM records WHERE kind='draft'").all().some(row=>{
+    const draft=JSON.parse(row.data);return [draft.coverAssetId,...(draft.sources||[]),...(draft.sections||[]).map(section=>section.imageId)].includes(assetId);
+   })
+  :null;
+ const isReferenced=(asset,workspace)=>config.materialBackend==='feishu'
+  ?draftReferences(asset.id)
+  :store.list('draft',workspace).some(d=>[d.coverAssetId,...d.sources,...d.sections.map(s=>s.imageId)].includes(asset.id));
+ const assertCapacity=(assets,incomingSize,excludeId=null)=>{
+  const remaining=assets.filter(asset=>asset.id!==excludeId);
+  if(remaining.length>=200||remaining.reduce((sum,asset)=>sum+asset.size,0)+incomingSize>500*1024*1024)throw new AppError('当前工作空间素材容量已满，请删除不再使用的素材。',413);
+ };
+ const normalizeUploadedFile=file=>{
+  const decoded=Buffer.from(file.originalname,'latin1').toString('utf8');if(!decoded.includes('\uFFFD'))file.originalname=decoded;
+  file.originalname=file.originalname.replaceAll('\\','/').split('/').at(-1).replace(/[\u0000-\u001f\u007f]/g,'').slice(0,180)||'本地图片';
+ };
+ const processUploadedMaterial=async(req,sourceKey=null)=>{
+  normalizeUploadedFile(req.file);
+  const materialStorage=storage.forWorkspace?.(req.user.workspace)||storage;
+  const asset=await ingestMaterial(req.file,materialStorage,String(req.body.description||''));
+  if(sourceKey)asset.sourceKey=sourceKey;
+  if(asset.kind==='image'){
+    try{asset.classification=await classifyImage(config,asset,storage);if(asset.classification.summary){asset.description=asset.classification.summary;asset.status='ready';}}
+    catch{asset.classification={status:'failed',summary:'',topicPath:[],tags:[],eventName:'',editionLabel:'',eventDate:null,confidence:null,reviewReason:'AI 分类暂未完成，可稍后重试或手动补充。'};}
+  }
+  return asset;
+ };
+ const persistMaterial=async(asset,workspace)=>{
+  try{return await materialStore.put(asset.id,workspace,asset);}
+  catch(error){await storage.remove(asset.filename).catch(()=>{});throw error;}
+ };
+ const publicAsset=asset=>({...asset,url:asset.kind==='image'?`/api/materials/${asset.id}/file`:undefined});
  app.post('/api/materials',upload.single('file'),async(req,res)=>{
   if(!req.file)throw new AppError('请选择素材文件。');
   auth.limit(`upload:${req.user.workspace}`,60,3600000);
-  const current=store.list('material',req.user.workspace);
-  if(current.length>=200||current.reduce((sum,x)=>sum+x.size,0)>500*1024*1024)throw new AppError('当前工作空间素材容量已满，请删除不再使用的素材。',413);
-  const decoded=Buffer.from(req.file.originalname,'latin1').toString('utf8');if(!decoded.includes('\uFFFD'))req.file.originalname=decoded;
-  const asset=await ingestMaterial(req.file,config.uploadDir,String(req.body.description||''));
-  if(asset.kind==='image'){
-    try{asset.classification=await classifyImage(config,asset,config.uploadDir);if(asset.classification.summary){asset.description=asset.classification.summary;asset.status='ready';}}
-    catch{asset.classification={status:'failed',summary:'',topicPath:[],tags:[],eventName:'',editionLabel:'',eventDate:null,confidence:null,reviewReason:'AI 分类暂未完成，可稍后重试或手动补充。'};}
+  assertCapacity(await materialsFor(req.user.workspace),req.file.size);
+  const asset=await processUploadedMaterial(req);
+  await persistMaterial(asset,req.user.workspace);res.status(201).json(publicAsset(asset));
+ });
+ app.post('/api/materials/local-sync',upload.single('file'),async(req,res)=>{
+  if(!req.file)throw new AppError('请选择本地图片。');
+  if(String(req.body.workspaceId||'')!==req.user.workspace)throw new AppError('工作空间已切换，请重新扫描本地素材库。',409,'workspace_changed');
+  const sourceKey=String(req.body.sourceKey||'');
+  if(!/^[a-f0-9]{64}$/.test(sourceKey))throw new AppError('本地图片来源标识无效。',400);
+  const ext=path.extname(req.file.originalname).toLowerCase();
+  if(!['.jpg','.jpeg','.png','.webp'].includes(ext))throw new AppError('本地素材库只收录 JPG、PNG 和 WebP 图片。',415);
+  auth.limit(`local-sync:${req.user.workspace}`,200,3600000);
+  const workspace=req.user.workspace,current=await materialsFor(workspace),existing=current.find(asset=>asset.sourceKey===sourceKey);
+  const contentHash=createHash('sha256').update(req.file.buffer).digest('hex');
+  if(existing?.contentHash===contentHash)return res.json({status:'unchanged',asset:publicAsset(existing)});
+  const duplicate=current.find(asset=>asset.contentHash===contentHash);
+  if(duplicate)return res.json({status:'unchanged',asset:publicAsset(duplicate)});
+  const referenced=existing?isReferenced(existing,workspace):false;
+  assertCapacity(current,req.file.size,existing&&!referenced?existing.id:null);
+  const asset=await processUploadedMaterial(req,sourceKey);
+  let resultStatus='created';
+  if(existing&&!referenced){
+    const oldFilename=existing.filename;
+    asset.id=existing.id;asset.createdAt=existing.createdAt;asset.updatedAt=new Date().toISOString();
+    await persistMaterial(asset,workspace);
+    if(oldFilename!==asset.filename)await storage.remove(oldFilename).catch(()=>{});
+    resultStatus='updated';
+  }else{
+    if(existing){const {sourceKey:discarded,...historical}=existing;await materialStore.put(existing.id,workspace,historical);resultStatus='updated';}
+    await persistMaterial(asset,workspace);
   }
-  store.put('material',asset.id,req.user.workspace,asset);res.status(201).json({...asset,url:asset.kind==='image'?`/api/materials/${asset.id}/file`:undefined});
+  res.status(resultStatus==='created'?201:200).json({status:resultStatus,asset:publicAsset(asset)});
  });
  app.get('/api/materials/:id/file',async(req,res)=>{
-  const a=store.get('material',req.params.id,req.user.workspace);if(!a)throw new AppError('素材不存在。',404);
+  const a=await materialStore.get(req.params.id,req.user.workspace);if(!a)throw new AppError('素材不存在。',404);
   res.type(a.mime);res.set('Content-Disposition',`${a.kind==='image'?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(a.name)}`);
-  res.sendFile(path.resolve(config.uploadDir,a.filename));
+  res.send(await storage.read(a.filename));
  });
- app.patch('/api/materials/:id',(req,res)=>{
-  const a=store.get('material',req.params.id,req.user.workspace);if(!a)throw new AppError('素材不存在。',404);
+ app.patch('/api/materials/:id',async(req,res)=>{
+  const a=await materialStore.get(req.params.id,req.user.workspace);if(!a)throw new AppError('素材不存在。',404);
   const description=String(req.body.description??a.description).slice(0,12000),text=String(req.body.text??a.text).slice(0,120000);
   const kind=a.kind==='image'?'image':(['document','terminology'].includes(req.body.kind)?req.body.kind:a.kind);
   let capturedAt=a.capturedAt||null,capturedAtSource=a.capturedAtSource||null,classification=a.classification||{status:'pending',topicPath:[],tags:[]};
@@ -127,36 +186,36 @@ export function createApp(config,store){
       status:'confirmed',confidence:1,reviewReason:'已由用户确认。',
     };
   }
-  res.json(store.put('material',a.id,req.user.workspace,{...a,description,text,kind,capturedAt,capturedAtSource,classification,status:(description.trim()||text.trim())?'ready':'needs-description'}));
+  res.json(await materialStore.put(a.id,req.user.workspace,{...a,description,text,kind,capturedAt,capturedAtSource,classification,status:(description.trim()||text.trim())?'ready':'needs-description'}));
  });
  app.post('/api/materials/:id/classify',async(req,res)=>{
-  const a=store.get('material',req.params.id,req.user.workspace);if(!a||a.kind!=='image')throw new AppError('图片素材不存在。',404);
+  const a=await materialStore.get(req.params.id,req.user.workspace);if(!a||a.kind!=='image')throw new AppError('图片素材不存在。',404);
   auth.limit(`classify:${req.user.workspace}`,20,3600000);
   try{
-    const classification=await classifyImage(config,a,config.uploadDir);
-    res.json(store.put('material',a.id,req.user.workspace,{...a,classification,description:classification.summary||a.description,status:classification.summary?'ready':a.status}));
+    const classification=await classifyImage(config,a,storage);
+    res.json(await materialStore.put(a.id,req.user.workspace,{...a,classification,description:classification.summary||a.description,status:classification.summary?'ready':a.status}));
   }catch{
     const classification={...(a.classification||{}),status:'failed',reviewReason:'AI 分类暂未完成，可稍后重试或手动补充。'};
-    res.json(store.put('material',a.id,req.user.workspace,{...a,classification}));
+    res.json(await materialStore.put(a.id,req.user.workspace,{...a,classification}));
   }
  });
  app.post('/api/materials/:id/describe',async(req,res)=>{
-  const a=store.get('material',req.params.id,req.user.workspace);if(!a||a.kind!=='image')throw new AppError('图片不存在。',404);
+  const a=await materialStore.get(req.params.id,req.user.workspace);if(!a||a.kind!=='image')throw new AppError('图片不存在。',404);
   auth.limit(`vision:${req.user.workspace}`,20,3600000);
-  const description=await describeImage(config,a,config.uploadDir);res.json(store.put('material',a.id,req.user.workspace,{...a,description,status:'ready'}));
+  const description=await describeImage(config,a,storage);res.json(await materialStore.put(a.id,req.user.workspace,{...a,description,status:'ready'}));
  });
  app.delete('/api/materials/:id',async(req,res)=>{
   if(generating.has(req.user.workspace))throw new AppError('文章生成中，请完成后再删除素材。',409);
-  const a=store.get('material',req.params.id,req.user.workspace);if(!a)throw new AppError('素材不存在。',404);
-  const referenced=store.list('draft',req.user.workspace).some(d=>[d.coverAssetId,...d.sources,...d.sections.map(s=>s.imageId)].includes(a.id));
+  const a=await materialStore.get(req.params.id,req.user.workspace);if(!a)throw new AppError('素材不存在。',404);
+  const referenced=isReferenced(a,req.user.workspace);
   if(referenced)throw new AppError('素材正在被草稿引用，请先删除相关草稿。',409);
-  store.remove('material',a.id,req.user.workspace);await unlink(path.join(config.uploadDir,a.filename)).catch(()=>{});res.json({ok:true});
+  await materialStore.remove(a.id,req.user.workspace);await storage.remove(a.filename).catch(()=>{});res.json({ok:true});
  });
- app.post('/api/materials/recommend',(req,res)=>{
+ app.post('/api/materials/recommend',async(req,res)=>{
   const workspace=req.user.workspace,prompt=String(req.body.prompt||'').trim().slice(0,6000);
   if(!prompt)throw new AppError('请先描述文章专题，再搜索配图。');
   auth.limit(`recommend:${workspace}`,60,3600000);
-  const images=store.list('material',workspace).filter(a=>a.kind==='image'),topicPath=recommendationTopic(prompt,images);
+  const images=(await materialStore.list(workspace)).filter(a=>a.kind==='image'),topicPath=recommendationTopic(prompt,images);
   const wantsLatest=/本届|本次|今年|当前|最近|最新/.test(prompt),wantsPast=/往期|往届|上届|上一届|历届|以前|去年|回顾|旧照/.test(prompt);
   const scope=wantsLatest?'latest':wantsPast?'history':'any';
   if(!topicPath)return res.json({assets:[],scope,topicPath:null});
@@ -187,7 +246,7 @@ export function createApp(config,store){
   const d=store.get('draft',req.params.id,req.user.workspace);if(!d)throw new AppError('草稿不存在。',404);
   const urls={},embeds={};
   for(const id of new Set([d.coverAssetId,...d.sections.map(s=>s.imageId)].filter(Boolean))){
-    const a=store.get('material',id,req.user.workspace);if(a?.kind==='image'){urls[id]=`https://local-export.invalid/${id}`;embeds[urls[id]]=`data:image/jpeg;base64,${(await readFile(path.join(config.uploadDir,a.filename))).toString('base64')}`;}
+    const a=await materialStore.get(id,req.user.workspace);if(a?.kind==='image'){urls[id]=`https://local-export.invalid/${id}`;embeds[urls[id]]=`data:image/jpeg;base64,${(await storage.read(a.filename)).toString('base64')}`;}
   }
   let html=renderArticle(d,urls);for(const [url,data]of Object.entries(embeds))html=html.replaceAll(url,data);
   res.type('html');res.set('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(d.title)}.html`);
@@ -205,7 +264,7 @@ export function createApp(config,store){
   if(generating.has(workspace))throw new AppError('当前有文章正在生成，请稍候。',409);
   const ids=Array.isArray(req.body.assetIds)?[...new Set(req.body.assetIds)]:[];
   if(ids.length>20)throw new AppError('每篇文章最多选择 20 份素材。');
-  const assets=ids.map(id=>store.get('material',id,workspace)||(demo?sampleMaterials.find(x=>x.id===id):null));
+  const assets=await Promise.all(ids.map(async id=>await materialStore.get(id,workspace)||(demo?sampleMaterials.find(x=>x.id===id):null)));
   if(assets.some(a=>!a))throw new AppError('部分素材不存在或无权使用，请重新选择。',404);
   const previous=req.body.previousId?store.get('draft',req.body.previousId,workspace):null;
   if(req.body.previousId&&!previous)throw new AppError('原文章不存在。',404);

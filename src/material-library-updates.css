@@ -1,0 +1,74 @@
+.library-batch-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -7px 0 18px;
+}
+
+.library-batch-bar strong {
+  margin-right: auto;
+  color: #58704f;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.library-batch-bar .secondary,
+.library-batch-bar .batch-delete {
+  min-height: 36px;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+
+.library-batch-bar .batch-delete {
+  border: 1px solid #d9b8ae;
+  border-radius: 6px;
+  background: #fff5f1;
+  color: #a44a37;
+  font-weight: 600;
+}
+
+.library-batch-bar .batch-delete:hover:not(:disabled) { background: #feeae4; }
+.library-batch-bar .batch-delete:disabled { opacity: .5; cursor: not-allowed; }
+
+.material-date-search {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #72836b;
+  font-size: 11px;
+}
+
+.material-date-search > span { display: inline-flex; align-items: center; gap: 6px; min-width: 58px; }
+.material-date-search input {
+  min-height: 36px;
+  padding: 5px 9px;
+  border: 1px solid #dce7d8;
+  border-radius: 6px;
+  background: #fff;
+  color: #506c4a;
+  font: inherit;
+  font-size: 12px;
+}
+
+.material-date-search input:focus-visible { outline: 2px solid #819f88; outline-offset: 2px; }
+
+@media (max-width: 760px) {
+  .library-batch-bar { align-items: stretch; }
+  .library-batch-bar strong { width: 100%; padding: 3px 0; }
+  .library-batch-bar .secondary,
+  .library-batch-bar .batch-delete { min-height: 40px; }
+  .library:not(.picker) .material-grid,
+  .library.picker .material-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .library .material-visual,
+  .library.picker .material-visual { height: 190px; }
+  .library .material-meta { padding: 15px; }
+  .library .material-meta > strong { font-size: 13px; }
+  .library .material-meta > small { font-size: 11px; }
+  .library .material-dates span { font-size: 11px; }
+  .library .material-meta > div:last-child .text-button { min-height: 36px; font-size: 12px; }
+  .library .material-meta > div:last-child .icon-button { min-width: 36px; min-height: 36px; }
+  .library .library-filter-line > button { min-height: 36px; font-size: 11px; }
+  .material-date-search input { min-height: 40px; }
+}

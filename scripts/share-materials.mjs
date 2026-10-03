@@ -1,0 +1,124 @@
+import 'dotenv/config';
+import { spawn } from 'node:child_process';
+import { randomBytes,timingSafeEqual } from 'node:crypto';
+import { existsSync,mkdirSync,writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import multer from 'multer';
+import { createStore } from '../server/store.mjs';
+import { ingestMaterial } from '../server/materials.mjs';
+import { createLocalMaterialStorage } from '../server/materialStorage.mjs';
+import { createSqliteMaterialRepository } from '../server/materialRepository.mjs';
+import { createFeishuMaterialBackend } from '../server/feishuMaterialBackend.mjs';
+
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const dataDir=path.join(root,'.data');
+const shareDir=path.join(dataDir,'share');
+const tunnelProgram=path.join(root,'.tools',process.platform==='win32'?'cloudflared.exe':'cloudflared');
+const port=Number(process.env.MATERIAL_SHARE_PORT||4180);
+const token=randomBytes(32).toString('hex');
+const workspace='demo-workspace';
+const allowedExtensions=new Set(['.jpg','.jpeg','.png','.webp']);
+let uploaded=0;
+
+if(!existsSync(tunnelProgram))throw new Error(`缺少临时连接程序：${tunnelProgram}`);
+if(!Number.isInteger(port)||port<1024||port>65535)throw new Error('MATERIAL_SHARE_PORT 必须是可用端口。');
+mkdirSync(shareDir,{recursive:true});
+const store=createStore(path.join(dataDir,'studio.sqlite'));
+const feishu=process.env.MATERIAL_BACKEND==='feishu'?createFeishuMaterialBackend({appId:process.env.FEISHU_APP_ID,appSecret:process.env.FEISHU_APP_SECRET,appToken:process.env.FEISHU_APP_TOKEN,tableId:process.env.FEISHU_TABLE_ID,sharedWorkspace:process.env.FEISHU_SHARED_WORKSPACE,idField:process.env.FEISHU_ID_FIELD,metadataField:process.env.FEISHU_METADATA_FIELD,attachmentField:process.env.FEISHU_ATTACHMENT_FIELD}):null;
+const storage=feishu?.storage||createLocalMaterialStorage(path.join(dataDir,'uploads'));
+const materialStore=feishu?.repository||createSqliteMaterialRepository(store);
+await storage.initialize();
+await materialStore.initialize?.();
+
+const escapeHtml=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const materialCards=async()=>(await materialStore.list(workspace)).map(asset=>{
+  const topic=Array.isArray(asset.classification?.topicPath)?asset.classification.topicPath.join(' / '):'';
+  const date=asset.capturedAt?`图片时间 ${asset.capturedAt}`:'图片时间待补充';
+  const visual=asset.kind==='image'?`<img src="/image/${token}/${encodeURIComponent(asset.id)}" alt="${escapeHtml(asset.name)}" loading="lazy">`:'<div class="document">文档素材</div>';
+  const details=asset.kind==='image'?`${escapeHtml(topic||'专题待确认')} · ${escapeHtml(date)}`:escapeHtml((asset.description||asset.text||'资料').slice(0,100));
+  return `<article class="item" data-search="${escapeHtml([asset.name,topic,date,asset.description].filter(Boolean).join(' ').toLowerCase())}">${visual}<div class="item-body"><strong>${escapeHtml(asset.name)}</strong><small>${details}</small></div></article>`;
+}).join('');
+const galleryPage=async(notice='')=>`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>新致杯 · 共享素材库</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#f6f8f3;color:#253d2c;font:16px system-ui,sans-serif}main{width:min(1100px,100% - 32px);margin:32px auto 64px}.eyebrow{color:#6c8b73;font-size:12px;letter-spacing:.15em;font-weight:700}h1{margin:10px 0;font-size:clamp(24px,4vw,34px)}p{line-height:1.6;color:#637369}.panel{padding:24px;border:1px solid #d6e2d3;border-radius:18px;background:white}.notice{padding:12px;border-radius:10px;background:#edf6eb;color:#27583b}input[type=file],input[type=search]{display:block;width:100%;padding:13px;border:1px solid #cbd9cb;border-radius:10px;background:#fff;font:inherit}input[type=file]{border-style:dashed}button{margin-top:14px;padding:12px 20px;border:0;border-radius:10px;background:#397954;color:white;font:inherit;font-weight:700}.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:16px;margin-top:20px}.item{overflow:hidden;border:1px solid #d9e4d8;border-radius:14px;background:white}.item img,.document{display:block;width:100%;height:170px;object-fit:cover;background:#e9efe7}.document{display:grid;place-items:center;color:#65836d}.item-body{padding:12px}.item strong{display:block;overflow-wrap:anywhere;font-size:14px}.item small{display:block;margin-top:7px;color:#708072;line-height:1.5}small{color:#7c8c80}</style>
+<main><span class="eyebrow">YOUR MATERIALS</span><h1>共享素材库</h1><p>这里展示当前已收录的素材。你上传的图片会加入同一素材库，邀请人也能在电脑端看到。</p><section class="panel">${notice?`<p class="notice">${escapeHtml(notice)}</p>`:''}<form method="post" action="/upload/${token}" enctype="multipart/form-data"><label for="photo"><strong>上传图片</strong></label><input id="photo" type="file" name="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" required><button type="submit">加入共享素材库</button></form><small>支持 JPG、PNG、WebP，单张不超过 20 MB。本次测试最多接收 10 张。</small></section><h2>全部素材</h2><input id="search" type="search" placeholder="按名称、专题或图片时间查找" aria-label="搜索共享素材"><div class="gallery">${await materialCards()||'<p>还没有上传的素材。</p>'}</div></main><script>document.querySelector('#search').addEventListener('input',e=>{const q=e.target.value.trim().toLowerCase();document.querySelectorAll('.item').forEach(item=>item.hidden=!item.dataset.search.includes(q));});</script></html>`;
+const sameToken=value=>{
+  if(typeof value!=='string')return false;
+  const a=Buffer.from(value),b=Buffer.from(token);
+  return a.length===b.length&&timingSafeEqual(a,b);
+};
+
+const app=express();app.disable('x-powered-by');
+app.use((_req,res,next)=>{res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});next();});
+app.get('/:token',async(req,res)=>sameToken(req.params.token)?res.type('html').send(await galleryPage(req.query.uploaded?'上传成功，图片已加入共享素材库。':'')):res.sendStatus(404));
+app.get('/image/:token/:id',async(req,res)=>{
+  if(!sameToken(req.params.token))return res.sendStatus(404);
+  const asset=await materialStore.get(req.params.id,workspace);
+  if(asset?.kind!=='image')return res.sendStatus(404);
+  try{res.type('image/jpeg').send(await storage.read(asset.filename));}catch{res.sendStatus(404);}
+});
+const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1,fields:0},fileFilter:(_req,file,done)=>{
+  if(!allowedExtensions.has(path.extname(file.originalname).toLowerCase()))return done(new Error('只接受 JPG、PNG 或 WebP 图片。'));
+  done(null,true);
+}});
+app.post('/upload/:token',(req,res,next)=>sameToken(req.params.token)?next():res.sendStatus(404),upload.single('file'),async(req,res)=>{
+  if(!req.file)return res.status(400).type('html').send(await galleryPage('请选择图片后再上传。'));
+  if(uploaded>=10)return res.status(429).type('html').send(await galleryPage('本次测试已收到 10 张图片，请联系邀请人。'));
+  try{
+    const assets=await materialStore.list(workspace);
+    const total=assets.reduce((size,asset)=>size+asset.size,0);
+    if(assets.length>=200||total+req.file.size>500*1024*1024)throw new Error('素材库容量已满。');
+    const asset=await ingestMaterial(req.file,storage);
+    try{await materialStore.put(asset.id,workspace,asset);}catch(error){await storage.remove(asset.filename).catch(()=>{});throw error;}
+    uploaded++;
+    res.redirect(303,`/${token}?uploaded=1`);
+  }catch(error){res.status(400).type('html').send(await galleryPage(error.message||'上传失败，请重试。'));}
+});
+app.use((_error,_req,res,_next)=>res.status(400).type('html').send('<p>素材库暂时不可用，请稍后重试。</p>'));
+app.use((_req,res)=>res.sendStatus(404));
+
+const server=app.listen(port,'127.0.0.1');
+await new Promise((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject);});
+console.log(`共享素材库的本机入口已启动：http://127.0.0.1:${port}`);
+const tunnel=spawn(tunnelProgram,['tunnel','--url',`http://127.0.0.1:${port}`],{cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe']});
+let finished=false;
+const stop=()=>{if(finished)return;finished=true;tunnel.kill();server.close();materialStore.close?.();store.close();};
+process.on('SIGINT',stop);process.on('SIGTERM',stop);
+const publicUrl=await new Promise((resolve,reject)=>{
+  const timeout=setTimeout(()=>reject(new Error('临时连接未能建立。')),45000);
+  let resolved=false,output='';
+  const onOutput=chunk=>{
+    output+=String(chunk);if(output.length>10000)output=output.slice(-10000);
+    const match=output.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+    if(match&&!resolved){resolved=true;clearTimeout(timeout);resolve(match[0]);}
+  };
+  tunnel.stdout.on('data',onOutput);tunnel.stderr.on('data',onOutput);
+  tunnel.on('error',error=>{clearTimeout(timeout);reject(error);});
+  tunnel.once('exit',code=>{if(!resolved){clearTimeout(timeout);reject(new Error(`临时连接已退出 (${code})。`));}});
+}).catch(error=>{stop();throw error;});
+
+const uploadUrl=`${publicUrl}/${token}`;
+writeFileSync(path.join(shareDir,'打开共享素材库.html'),`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="1;url=${escapeHtml(uploadUrl)}"><title>打开共享素材库</title><p>正在打开共享素材库。若没有跳转，请点击 <a href="${escapeHtml(uploadUrl)}">打开素材库</a>。</p></html>`,'utf8');
+writeFileSync(path.join(shareDir,'README-给协作者.md'),`# 新致杯 · 公众号内容工作台（跨设备素材测试）
+
+这是当前项目的交接文件。完整项目仍在 GitHub 仓库 \`GZH-agent-xinzhibei\`。这次测试两台设备共享同一素材库：你可以查看已有素材并上传一张图片，我这台电脑也能看到。
+
+请在 Codex 浏览器中打开 [共享素材库](${uploadUrl})，或打开同目录的 \`打开共享素材库.html\`。先看看已有素材，然后选择一张 JPG、PNG、WebP 图片并提交；成功后告诉我，我会在电脑端素材库页面查看。
+
+这份文件提供素材查看与上传，不开放文章、草稿、设置和删除。无需克隆仓库，也无需连接同一个 Wi-Fi。我的电脑关闭共享后，链接会失效；请不要转发此文件。
+
+## 当前项目功能
+
+- 素材库可按专题、年份和指定图片日期查找，支持上传、编辑和批量删除。
+- 图片时间优先取 EXIF，其次识别原文件名；上传时间单独记录。无法确定的日期需人工补充。
+- 桌面浏览器可登记本地文件夹，打开页面时扫描新图片；手机可从相册上传。
+- 本机默认使用 SQLite 和本地上传目录；阿里云适配器已保留，正式部署时再接入。
+- 文章创作、预览和草稿功能在原项目中继续使用；本次跨设备入口只开放共享素材库。
+
+以后接微信小程序或长期多人共用时，仍需部署正式的持续在线服务与账号权限。
+`,'utf8');
+console.log(`给朋友的交接文件：${path.join(shareDir,'README-给协作者.md')}`);
+console.log(`给朋友的快捷页面：${path.join(shareDir,'打开共享素材库.html')}`);
+console.log(`备用网页入口：${uploadUrl}`);
+tunnel.once('exit',code=>{if(!finished){console.error(`临时连接已退出 (${code})。`);stop();process.exitCode=1;}});
