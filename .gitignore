@@ -7,3 +7,4 @@ dist/
 .browser-profile/
 .tools/
 *.log
+deploy/tencent/Caddyfile

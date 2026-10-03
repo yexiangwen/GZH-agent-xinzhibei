@@ -1,0 +1,12 @@
+.git
+**/.env
+**/.env.*
+**/.data
+node_modules
+dist
+artifacts
+.browser-profile
+.tools
+deploy/tencent/Caddyfile
+deploy/tencent/.env
+*.log

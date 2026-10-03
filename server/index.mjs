@@ -35,7 +35,7 @@ for(const row of store.db.prepare("SELECT id,workspace,data FROM records WHERE k
  const d=JSON.parse(row.data);if(d.status==='syncing')store.put('draft',row.id,row.workspace,{...d,status:'uncertain',syncError:'上次同步被中断，请到微信草稿箱核实。'});
 }
 config.storage=storage;config.materialStore=materialStore;config.materialBackend=materialBackend;
-const app=createApp(config,store),port=Number(process.env.API_PORT||4174);
-const server=app.listen(port,'127.0.0.1',()=>console.log(`Content Studio API listening on http://127.0.0.1:${port} (${mode})`));
+const app=createApp(config,store),port=Number(process.env.API_PORT||4174),host=process.env.API_HOST||'127.0.0.1';
+const server=app.listen(port,host,()=>console.log(`Content Studio API listening on http://${host}:${port} (${mode})`));
 const refresh=()=>{if(config.tavilyKey)app.locals.inspiration.refresh().catch(()=>{});};refresh();const timer=setInterval(refresh,30*60*1000);timer.unref();
 const shutdown=()=>{clearInterval(timer);server.close(async()=>{await materialStore.close?.();store.close();process.exit(0);});};process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);

@@ -1,0 +1,11 @@
+gzh.101-33-35-233.sslip.io {
+    request_body {
+        max_size 25MB
+    }
+
+    basic_auth {
+        studio REPLACE_WITH_CADDY_PASSWORD_HASH
+    }
+
+    reverse_proxy app:4174
+}
