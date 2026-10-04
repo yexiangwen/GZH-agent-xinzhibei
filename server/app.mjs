@@ -1,3 +1,5 @@
+import { createSearchSettings } from './search-settings.mjs';
+import { retrieveArticleMaterials,validateCompanyProfile,articleImageIds } from './article-workflow.mjs';
 import express from 'express';
 import multer from 'multer';
 import { createMailSettings } from './mail-settings.mjs';
@@ -63,7 +65,8 @@ export function createApp(config,store){
  const cookieName='studio_session',secure=config.origin?.startsWith('https:');
  const mail=createMailSettings(store,config);
  const auth=createAuth(store,config,(email,code)=>mail.send(email,code));
- const wechat=createWechat({...config,storage},store,materialStore),inspiration=createInspiration(config,store),generating=new Set();
+ const searchSettings=createSearchSettings(store,config);
+ const wechat=createWechat({...config,storage},store,materialStore),inspiration=createInspiration(config,store,fetch,workspace=>searchSettings.resolve(workspace)),generating=new Set();
  app.locals.inspiration=inspiration;
  app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin'});next();});
  app.use('/api',(req,res,next)=>{
@@ -82,7 +85,7 @@ export function createApp(config,store){
  const setSession=(res,s)=>res.cookie(cookieName,s.token,{httpOnly:true,sameSite:'strict',secure,maxAge:7*86400000,path:'/'});
  const status=user=>{
   let model={},modelError=null;if(user){try{model=modelSettings.resolve(user.workspace);}catch(e){modelError=e.message;}}
-  return {mode:config.mode,ai:modelReady(model),vision:visionReady(model),provider:model.provider||null,modelError,email:mail.read().configured,wechat:wechat.ready(user),search:Boolean(config.tavilyKey),accountName:config.wechatName||'品牌公众号',model:model.aiModel||null};
+  return {mode:config.mode,ai:modelReady(model),vision:visionReady(model),provider:model.provider||null,modelError,email:mail.read().configured,wechat:wechat.ready(user),search:user?searchSettings.read(user.workspace).configured:false,accountName:config.wechatName||'品牌公众号',model:model.aiModel||null};
  };
  app.get('/api/bootstrap',(req,res)=>res.json({user:req.user,services:status(req.user),sampleArticle,sampleMaterials,season:seasonAt()}));
  app.post('/api/auth/demo',(req,res)=>{auth.limit(`demo:${req.ip}`,30,600000);const s=auth.demo();setSession(res,s);res.json({email:s.email,workspace:s.workspace});});
@@ -95,6 +98,19 @@ export function createApp(config,store){
  app.post('/api/mail-settings/test',localAdmin,async(req,res)=>{auth.limit(`mail-test:${req.ip}`,5,600000);res.json(await mail.test());});
  app.use('/api',(req,res,next)=>{if(!req.user)return res.status(401).json({error:'请先登录。'});next();});
  mountModelSettingsRoutes(app,modelSettings,auth);
+ app.get('/api/search-settings',(req,res)=>res.json(searchSettings.read(req.user.workspace)));
+ app.put('/api/search-settings',(req,res)=>{auth.limit(`search-save:${req.user.workspace}`,30,600000);res.json(searchSettings.save(req.user.workspace,req.body));});
+ app.delete('/api/search-settings',(req,res)=>res.json(searchSettings.clear(req.user.workspace)));
+ app.post('/api/search-settings/test',async(req,res)=>{
+  const workspace=req.user.workspace;auth.limit(`search-test:${workspace}`,5,600000);
+  const key=searchSettings.resolve(workspace);await inspiration.search('中文网络热梗含义与出处',workspace,{force:true});
+  searchSettings.verified(workspace,key);res.json(searchSettings.read(workspace));
+ });
+ app.get('/api/company-profile',(req,res)=>res.json(store.get('company','profile',req.user.workspace)||{}));
+ app.put('/api/company-profile',async(req,res)=>{
+  const profile=validateCompanyProfile(req.body,await materialStore.list(req.user.workspace));
+  res.json(store.put('company','profile',req.user.workspace,profile));
+ });
  app.get('/api/services',(req,res)=>res.json(status(req.user)));
  app.get('/api/materials',async(req,res)=>res.json((await materialStore.list(req.user.workspace)).map(x=>({...x,url:x.kind==='image'?`/api/materials/${x.id}/file`:undefined}))));
  app.get('/api/material-topics',async(req,res)=>{
@@ -110,7 +126,7 @@ export function createApp(config,store){
  });
  const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1,fields:2}});
  const materialsFor=workspace=>materialStore.list(workspace);
- const isReferenced=(asset,workspace)=>store.list('draft',workspace).some(d=>[d.coverAssetId,...(d.sources||[]),...(d.sections||[]).map(s=>s.imageId)].includes(asset.id));
+ const isReferenced=(asset,workspace)=>store.list('draft',workspace).some(d=>[...articleImageIds(d),...(d.sources||[])].includes(asset.id))||[store.get('company','profile',workspace)?.logoAssetId,store.get('company','profile',workspace)?.qrAssetId].includes(asset.id);
  const assertCapacity=(assets,incomingSize,excludeId=null)=>{
   const remaining=assets.filter(asset=>asset.id!==excludeId);
   if(remaining.length>=200||remaining.reduce((sum,asset)=>sum+asset.size,0)+incomingSize>500*1024*1024)throw new AppError('当前工作空间素材容量已满，请删除不再使用的素材。',413);
@@ -240,6 +256,15 @@ export function createApp(config,store){
   }else selected=ranked.slice(0,4);
   res.json({assets:selected.map(({asset})=>({...asset,url:`/api/materials/${asset.id}/file`})),scope,topicPath});
  });
+ app.post('/api/article-plan',async(req,res)=>{
+  const workspace=req.user.workspace,prompt=String(req.body.prompt||'').trim();
+  if(!prompt||prompt.length>6000)throw new AppError('请填写创作需求。',422);
+  auth.limit(`article-plan:${workspace}`,30,3600000);
+  const result=await retrieveArticleMaterials(modelSettings.resolve(workspace),prompt,await materialStore.list(workspace));
+  const planId=randomUUID();
+  store.put('article-plan',workspace,workspace,{planId,prompt,product:result.product,assetIds:result.assets.map(a=>a.id),createdAt:Date.now()});
+  res.json({planId,product:result.product||'创作资料',assets:result.assets.map(publicAsset)});
+ });
  app.get('/api/drafts',(req,res)=>res.json(store.list('draft',req.user.workspace)));
  app.post('/api/drafts/sample',(req,res)=>{
   if(config.mode!=='demo')throw new AppError('示例模式未开放。',404);
@@ -257,7 +282,7 @@ export function createApp(config,store){
   const copy=d.status==='synced',id=copy?randomUUID():d.id;
   const updatedAt=new Date(Math.max(Date.now(),Date.parse(d.updatedAt||d.createdAt)+1)).toISOString();
   const {mediaId,syncedAt,syncError,...metadata}=d;
-  const saved=store.put('draft',id,workspace,{...metadata,...content,id,status:'local',updatedAt,risks:inspectArticle(content),...(copy?{parentId:d.id,createdAt:updatedAt}:{})});
+  const saved=store.put('draft',id,workspace,{...metadata,...content,id,status:'local',updatedAt,risks:inspectArticle({...content,company:d.company}),...(copy?{parentId:d.id,createdAt:updatedAt}:{})});
   res.status(copy?201:200).json(saved);
  });
  app.delete('/api/drafts/:id',(req,res)=>{
@@ -268,7 +293,7 @@ export function createApp(config,store){
  app.get('/api/drafts/:id/export',async(req,res)=>{
   const d=store.get('draft',req.params.id,req.user.workspace);if(!d)throw new AppError('草稿不存在。',404);
   const urls={},embeds={};
-  for(const id of new Set([d.coverAssetId,...d.sections.map(s=>s.imageId)].filter(Boolean))){
+  for(const id of articleImageIds(d)){
     const a=await materialStore.get(id,req.user.workspace);if(a?.kind==='image'){urls[id]=`https://local-export.invalid/${id}`;embeds[urls[id]]=`data:image/jpeg;base64,${(await storage.read(a.filename)).toString('base64')}`;}
   }
   let html=renderArticle(d,urls);for(const [url,data]of Object.entries(embeds))html=html.replaceAll(url,data);
@@ -288,21 +313,37 @@ export function createApp(config,store){
   if(generating.has(workspace))throw new AppError('当前有文章正在生成，请稍候。',409);
   const ids=Array.isArray(req.body.assetIds)?[...new Set(req.body.assetIds)]:[];
   if(ids.length>20)throw new AppError('每篇文章最多选择 20 份素材。');
-  const assets=await Promise.all(ids.map(async id=>await materialStore.get(id,workspace)||(demo?sampleMaterials.find(x=>x.id===id):null)));
+  let assets=await Promise.all(ids.map(async id=>await materialStore.get(id,workspace)||(demo?sampleMaterials.find(x=>x.id===id):null)));
   if(assets.some(a=>!a))throw new AppError('部分素材不存在或无权使用，请重新选择。',404);
   const previous=req.body.previousId?store.get('draft',req.body.previousId,workspace):null;
   if(req.body.previousId&&!previous)throw new AppError('原文章不存在。',404);
   auth.limit(`generate:${workspace}`,30,3600000);generating.add(workspace);
   try{
-    const trends=inspiration.status();
-    const generated=demo?demoArticle(prompt,assets,previous):await generateArticle(snapshot,{prompt,assets,previous,season:seasonAt(),trends:req.body.useTrends&&!trends.stale?trends.items:[]});
-    const id=randomUUID();let draft=store.put('draft',id,workspace,{...generated,id,prompt,demo,status:'local',risks:inspectArticle(generated),sourceSnapshots:assets.map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||''})),createdAt:new Date().toISOString(),parentId:previous?.id||null});
+    let product='';
+    const reviewed=req.body.planId?store.get('article-plan',workspace,workspace):null;
+    if(req.body.planId&&(!reviewed||reviewed.planId!==req.body.planId||reviewed.prompt!==prompt||Date.now()-reviewed.createdAt>30*60*1000))throw new AppError('资料建议已过期或需求已变化，请重新发送检索。',409,'plan_expired');
+    if(reviewed)product=reviewed.product;
+    if(!demo&&!reviewed){
+     const retrieval=await retrieveArticleMaterials(snapshot,prompt,await materialStore.list(workspace));
+     product=retrieval.product;
+     assets=[...new Map([...retrieval.assets,...assets].map(a=>[a.id,a])).values()];
+    }
+    const company=store.get('company','profile',workspace)||{};
+    for(const assetId of [company.logoAssetId,company.qrAssetId].filter(Boolean)){
+     const asset=await materialStore.get(assetId,workspace);
+     if(!asset||asset.kind!=='image')throw new AppError('公司 Logo 或二维码已不存在，请在设置中重新选择。',422);
+     if(!assets.some(a=>a.id===assetId))assets.push(asset);
+    }
+    const trends=req.body.useMemes&&!demo?await inspiration.search(prompt,workspace):{items:[],fetchedAt:null};
+    const generated=demo?demoArticle(prompt,assets,previous):await generateArticle(snapshot,{prompt,assets,previous,company,season:req.body.useTrends?seasonAt():null,trends:trends.items});
+    if(!demo&&!assets.some(a=>a.kind==='document'||a.kind==='terminology')&&/推广|产品|保温杯|新品|规格/.test(prompt))generated.missingFacts=[...new Set([...generated.missingFacts,'缺少已核实的产品说明，请补充产品规格及宣传依据。'])];
+    const id=randomUUID();let draft=store.put('draft',id,workspace,{...generated,company,product,webResearch:req.body.useMemes?{items:trends.items,fetchedAt:trends.fetchedAt,status:demo?'demo':trends.items.length?'searched':'empty'}:null,id,prompt,demo,status:'local',risks:inspectArticle({...generated,company}),sourceSnapshots:assets.map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||'',classification:a.classification,capturedAt:a.capturedAt})),createdAt:new Date().toISOString(),parentId:previous?.id||null});
     if(req.body.autoSync&&!demo){try{draft=await sync(req.user,id);}catch(error){draft={...store.get('draft',id,workspace),syncError:error.message};store.put('draft',id,workspace,draft);}}
     res.status(201).json(draft);
   }finally{generating.delete(workspace);}
  });
- app.get('/api/inspiration',(req,res)=>res.json({season:seasonAt(),trends:inspiration.status()}));
- app.post('/api/inspiration/refresh',async(req,res)=>{auth.limit(`search:${req.user.workspace}`,10,3600000);await inspiration.refresh(true);res.json({season:seasonAt(),trends:inspiration.status()});});
+ app.get('/api/inspiration',(req,res)=>res.json({season:seasonAt(),trends:inspiration.status(req.user.workspace)}));
+ app.post('/api/inspiration/refresh',async(req,res)=>{auth.limit(`search:${req.user.workspace}`,10,3600000);const result=await inspiration.refreshFor(req.user.workspace);res.json({season:seasonAt(),trends:{...result,configured:true,stale:false}});});
  app.use('/api',(req,res)=>res.status(404).json({error:'接口不存在。'}));
  if(config.clientDir){app.use(express.static(config.clientDir));app.get('/{*path}',(req,res)=>res.sendFile(path.join(config.clientDir,'index.html')));}
  app.use((err,req,res,next)=>{

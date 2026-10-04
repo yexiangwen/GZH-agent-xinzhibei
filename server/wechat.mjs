@@ -1,3 +1,4 @@
+import { articleImageIds } from './article-workflow.mjs';
 import { AppError, inspectArticle, renderArticle } from './domain.mjs';
 const locks=new Set();
 export async function syncDraft(store,workspace,id,publish){
@@ -55,7 +56,7 @@ export function createWechat(config,store,materialStore={get:(id,workspace)=>sto
       const cover=await upload(draft.coverAssetId,true);
       if(!cover.media_id)throw new AppError('封面上传失败。',502);
       const urls={};
-      for(const id of new Set([draft.coverAssetId,...draft.sections.map(s=>s.imageId)].filter(Boolean))){const image=await upload(id,false);if(!image.url)throw new AppError('正文图片上传失败。',502);urls[id]=image.url;}
+      for(const id of articleImageIds(draft)){const image=await upload(id,false);if(!image.url)throw new AppError('正文图片上传失败。',502);urls[id]=image.url;}
       const content=renderArticle(draft,urls);
       if(content.length>=20000)throw new AppError('文章超出微信正文长度限制，请缩短内容。',422);
       onSend();

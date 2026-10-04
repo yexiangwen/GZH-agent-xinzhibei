@@ -22,7 +22,7 @@ const rules=[
   {code:'evidence',level:'medium',pattern:/\d+(?:\.\d+)?\s*%|销量|检测证明|专家推荐|专利/g,message:'数据、排名、检测或专利信息需要核对出处和适用范围。',suggestion:'补充真实来源、条件和有效期限。'},
 ];
 export function inspectArticle(a) {
-  const fields=[['标题',a.title],['摘要',a.digest],...a.sections.flatMap((s,i)=>[[`第 ${i+1} 节标题`,s.heading],[`第 ${i+1} 节`,s.text]])];
+  const fields=[['标题',a.title],['摘要',a.digest],['公司名称',a.company?.name||''],['销售联系方式',a.company?.salesContact||''],...a.sections.flatMap((s,i)=>[[`第 ${i+1} 节标题`,s.heading],[`第 ${i+1} 节`,s.text]])];
   const risks=[];
   for(const [location,text] of fields) for(const rule of rules) {
     const matches=[...new Set(text.match(rule.pattern)||[])];
@@ -33,11 +33,13 @@ export function inspectArticle(a) {
 }
 export const escapeHtml=(s='')=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function renderArticle(a,imageUrls={}) {
-  const image=id=>{
+  const image=(id,style='max-width:100%;')=>{
     if(!id||!imageUrls[id])return '';
     const url=new URL(imageUrls[id]);
     if(!['https:','http:'].includes(url.protocol))throw new AppError('无效图片地址');
-    return `<p><img src="${escapeHtml(url.href)}" style="max-width:100%;display:block;border-radius:4px;" alt="文章配图" /></p>`;
+    return `<p><img src="${escapeHtml(url.href)}" style="${style}display:block;border-radius:4px;" alt="文章配图" /></p>`;
   };
-  return `<section style="font-size:16px;line-height:1.9;color:#303632;padding:8px 12px;">${image(a.coverAssetId)}${a.sections.map(s=>`${s.heading?`<h2 style="font-size:20px;border-left:4px solid #376747;padding-left:12px;margin:28px 0 16px;">${escapeHtml(s.heading)}</h2>`:''}${s.text.split(/\n+/).filter(Boolean).map(p=>`<p style="margin:0 0 18px;">${escapeHtml(p)}</p>`).join('')}${s.imageId!==a.coverAssetId?image(s.imageId):''}`).join('')}</section>`;
+  const company=a.company||{};
+  const footer=company.name||company.shopUrl||company.salesContact||company.qrAssetId?`<footer style="border-top:1px solid #dde5de;margin-top:28px;padding-top:20px;">${company.name?`<p>${escapeHtml(company.name)}</p>`:''}${company.salesContact?`<p>${escapeHtml(company.salesContact)}</p>`:''}${company.shopUrl?`<p><a href="${escapeHtml(company.shopUrl)}">查看产品与购买</a></p>`:''}${image(company.qrAssetId,'max-width:180px;width:100%;')}</footer>`:'';
+  return `<section style="font-size:16px;line-height:1.9;color:#303632;padding:8px 12px;">${image(a.coverAssetId)}${image(company.logoAssetId,'max-width:160px;max-height:80px;object-fit:contain;')}${a.sections.map(s=>`${s.heading?`<h2 style="font-size:20px;border-left:4px solid #376747;padding-left:12px;margin:28px 0 16px;">${escapeHtml(s.heading)}</h2>`:''}${s.text.split(/\n+/).filter(Boolean).map(p=>`<p style="margin:0 0 18px;">${escapeHtml(p)}</p>`).join('')}${s.imageId!==a.coverAssetId?image(s.imageId):''}`).join('')}${footer}</section>`;
 }
