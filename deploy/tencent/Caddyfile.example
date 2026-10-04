@@ -7,5 +7,10 @@ gzh.101-33-35-233.sslip.io {
         studio REPLACE_WITH_CADDY_PASSWORD_HASH
     }
 
+    log {
+        output stdout
+        format console
+    }
+
     reverse_proxy app:4174
 }
