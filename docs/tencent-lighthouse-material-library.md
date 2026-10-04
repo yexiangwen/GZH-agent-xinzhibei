@@ -6,7 +6,7 @@
 
 ## 第 1 步：在电脑上准备部署文件
 
-最省步骤的方式是使用我生成的干净部署包 [tencent-material-library-2026-10-04.zip](../artifacts/tencent-material-library-2026-10-04.zip)，它在电脑上的完整路径是 `C:\Users\ty\Documents\GitHub\GZH-agent-xinzhibei\artifacts\tencent-material-library-2026-10-04.zip`。它只包含 Git 中的项目代码和示例配置，不含你电脑里的 `.env`、飞书密钥、SQLite 数据或 `node_modules`。**不要自己把整个项目文件夹压缩后上传**，以免把密钥带上去。
+最省步骤的方式是使用我生成的干净部署包 [tencent-material-library-ai-2026-10-04.zip](../artifacts/tencent-material-library-ai-2026-10-04.zip)，它在电脑上的完整路径是 `C:\Users\ty\Documents\GitHub\GZH-agent-xinzhibei\artifacts\tencent-material-library-ai-2026-10-04.zip`。它只包含项目代码和示例配置，不含你电脑里的 `.env`、飞书密钥、SQLite 数据或 `node_modules`。**不要自己把整个项目文件夹压缩后上传**，以免把密钥带上去。
 
 如果想用 GitHub，也可以在 GitHub Desktop 中选择仓库 `GZH-agent-xinzhibei`，确认上方当前分支是 `codex/feishu`，点击顶部的 **Push origin**。随后打开 GitHub 上该分支，确认看得到 `deploy/tencent/compose.yaml`。GitHub 分支未推送前，服务器执行 `git clone` 拿不到这次代码。以下优先讲部署包方式；GitHub 下载方式放在第 4 步末尾。
 
@@ -63,12 +63,12 @@ sudo docker compose version
 
 最后一行必须显示 Compose 版本。若 Docker 已安装但只提示 `docker: 'compose' is not a docker command`，**不要重装 Docker**：Ubuntu/Debian 执行 `sudo apt-get update`、`sudo apt-get install -y docker-compose-plugin`；TencentOS/CentOS 执行 `sudo dnf install -y docker-compose-plugin`，然后重试 `sudo docker compose version`。这里采用 Docker 官方面向测试环境的便捷安装脚本；如果脚本报错，请停在这一步，记录错误，再按[对应 Linux 发行版的官方安装步骤](https://docs.docker.com/engine/install/)处理，不要反复运行安装脚本。[Docker 说明](https://docs.docker.com/engine/install/ubuntu/#install-using-the-convenience-script)、[Compose 插件说明](https://docs.docker.com/compose/install/linux/)
 
-**上传部署包：**回到腾讯云实例详情页，点击 **文件管理**。进入刚才 `pwd` 显示的主目录，点 **上传文件**，在 Windows 文件选择窗口中选中 `tencent-material-library-2026-10-04.zip`。上传完成后回到服务器终端执行：
+**上传部署包：**回到腾讯云实例详情页，点击 **文件管理**。进入刚才 `pwd` 显示的主目录，点 **上传文件**，在 Windows 文件选择窗口中选中 `tencent-material-library-ai-2026-10-04.zip`。上传完成后回到服务器终端执行：
 
 ```sh
 cd ~
-ls -lh tencent-material-library-2026-10-04.zip
-unzip tencent-material-library-2026-10-04.zip
+ls -lh tencent-material-library-ai-2026-10-04.zip
+unzip tencent-material-library-ai-2026-10-04.zip
 cd GZH-agent-xinzhibei/deploy/tencent
 ls
 ```
@@ -181,6 +181,34 @@ sudo docker cp "$(sudo docker compose ps -aq app):/app/.data" "./material-backup
 sudo docker compose start app
 ```
 
-备份目录包含图片、SQLite 数据库和会话密钥，要妥善保管。若用 GitHub 下载代码，在项目根目录 `git pull` 后返回 `deploy/tencent` 执行 `sudo docker compose up -d --build`；若用 ZIP，等生成新版部署包后再更新代码，保留现有的 `.env`、`Caddyfile` 和 Docker 数据卷。
+备份目录包含图片、SQLite 数据库和会话密钥，要妥善保管。**当前这台服务器的 80/443 端口由系统 Caddy 占用**，更新应用时应在 `deploy/tencent` 目录只重建 `app`：`sudo docker compose up -d --build --no-deps app`。不要启动 Compose 中的 `caddy` 服务，否则端口会冲突。若用 ZIP 更新代码，保留现有的 `.env`、`compose.override.yaml` 和 Docker 数据卷。
+
+## 可选：接入低成本 AI 图片分类
+
+网站不需要在腾讯云服务器上安装视觉模型。上传请求先保存图片到现有数据卷并返回成功，之后服务器在后台逐张调用视觉模型。失败的图片会显示“识别失败”，可手动重试；已经入库的旧图片不会因为填入密钥就自动批量扣费。模型不会改写 EXIF 或文件名得出的图片时间；活动日期只在图片中明确可读时才作为建议显示。
+
+**当前已运行旧版网站时，先更新代码：**把上面的新版 ZIP 上传到服务器 `/home/ubuntu`，在服务器执行 `cd /home/ubuntu`，再执行 `unzip -o tencent-material-library-ai-2026-10-04.zip`。新版 ZIP 不包含 `.env`、`compose.override.yaml`、`Caddyfile` 或数据卷，不会替换现有密钥和素材。完成下面的模型配置后，只重建 `app` 服务。
+
+1. 在[阿里云百炼 API Key 页面](https://help.aliyun.com/zh/model-studio/get-api-key/)选择地域，创建仅供本服务使用的 Key。记录该地域对应的 OpenAI 兼容 Base URL；Key、URL 和模型必须属于同一地域。[视觉模型接入文档](https://help.aliyun.com/zh/model-studio/qwen-vl-compatible-with-openai)
+2. 在服务器执行 `cd ~/GZH-agent-xinzhibei/deploy/tencent`，再执行 `nano .env`。保留原有的 `APP_MODE` 和 `APP_ORIGIN`，在末尾新增下列三行，把尖括号部分换成你自己控制台里的值：
+
+   ```dotenv
+   AI_BASE_URL=https://<你的业务空间ID>.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+   AI_API_KEY=<你的百炼API_Key>
+   AI_VISION_MODEL=qwen3-vl-flash
+   ```
+
+   上例仅适用于**北京地域**；选择其他地域时应使用控制台提供的对应 Base URL。只做图片分类时无需设置 `AI_MODEL`。按 `Ctrl+O`、回车、`Ctrl+X` 保存。不要把 `.env`、Key 或终端里显示的密钥发给别人。
+3. 在同一目录执行：
+
+   ```sh
+   chmod 600 .env
+   sudo docker compose up -d --build --no-deps app
+   sudo docker compose ps app
+   ```
+
+   等 `app` 变成 `healthy`。进入 `/materials`，上传一张新图片；应先看到“上传成功”，然后看到“排队识别／正在识别”，最后出现“AI 建议”或“待确认”。如果出现“识别失败”，检查 `sudo docker compose logs --tail=50 app`，核对地域、Base URL、模型权限和额度。日志或截图中不要包含 Key。
+
+模型调用按实际输入和输出 token 收费，价格随地域和模型变化，请以[百炼价格页](https://help.aliyun.com/zh/model-studio/model-pricing)及控制台账单为准。正常运行时每张新图只自动调用一次，单线程排队，并把发送给模型的图片缩到最长边 1536 像素、限制分类回复长度；识别中途重启会标记失败，由你决定是否重试，避免不确定情况下自动再次扣费。旧图仅在你点击“AI 分类／重新识别”时调用。可在百炼控制台设置消费提醒。
 
 当前配置是**有密码保护的共享演示工作空间**，拥有密码的人也能进入网站的其他演示功能，暂时没有逐人权限。素材库限制为每工作空间最多 200 张、总计 500 MB。`sslip.io` 是临时测试域名；以后换自有域名时，改 `deploy/tencent/.env` 的 `APP_ORIGIN` 与 `Caddyfile` 第一行，重新指向服务器并重启即可，数据卷不需要迁移。正式接微信小程序 `web-view` 时，还需按微信平台要求配置业务域名。

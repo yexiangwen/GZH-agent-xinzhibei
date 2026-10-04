@@ -5,10 +5,11 @@ import { randomUUID,createHash } from 'node:crypto';
 import path from 'node:path';
 import { AppError,inspectArticle,renderArticle,escapeHtml } from './domain.mjs';
 import { createAuth } from './auth.mjs';
-import { ingestMaterial,describeImage,classifyImage } from './materials.mjs';
+import { ingestMaterial,describeImage } from './materials.mjs';
+import { createMaterialClassificationQueue,waitingClassification } from './materialClassificationQueue.mjs';
 import { createLocalMaterialStorage } from './materialStorage.mjs';
 import { createSqliteMaterialRepository } from './materialRepository.mjs';
-import { modelReady,generateArticle } from './providers.mjs';
+import { modelReady,visionReady,generateArticle } from './providers.mjs';
 import { createWechat,syncDraft } from './wechat.mjs';
 import { createInspiration,seasonAt } from './inspiration.mjs';
 import { sampleArticle,sampleMaterials,demoArticle } from './sample.mjs';
@@ -52,6 +53,8 @@ export function createApp(config,store){
  const app=express();app.disable('x-powered-by');
  const storage=config.storage||createLocalMaterialStorage(config.uploadDir);
  const materialStore=config.materialStore||createSqliteMaterialRepository(store);
+ const classifier=createMaterialClassificationQueue(config,materialStore,storage,store);
+ app.locals.classifier=classifier;
  const cookieName='studio_session',secure=config.origin?.startsWith('https:');
  const mail=config.smtpHost?nodemailer.createTransport({host:config.smtpHost,port:config.smtpPort||587,secure:config.smtpPort===465,auth:config.smtpUser?{user:config.smtpUser,pass:config.smtpPass}:undefined,connectionTimeout:15000,socketTimeout:20000}):null;
  const auth=createAuth(store,config,mail?async(email,code)=>mail.sendMail({from:config.smtpFrom,to:email,subject:'内容工作台 · 登录验证码',text:`你的登录验证码是 ${code}，10 分钟内有效。如非本人操作，请忽略此邮件。`}):null);
@@ -72,7 +75,7 @@ export function createApp(config,store){
   req.token=token;req.user=auth.resolve(token);next();
  });
  const setSession=(res,s)=>res.cookie(cookieName,s.token,{httpOnly:true,sameSite:'strict',secure,maxAge:7*86400000,path:'/'});
- const status=user=>({mode:config.mode,ai:modelReady(config),vision:Boolean(config.visionModel&&modelReady(config)),email:Boolean(mail),wechat:wechat.ready(user),search:Boolean(config.tavilyKey),accountName:config.wechatName||'品牌公众号',model:config.aiModel||null});
+ const status=user=>({mode:config.mode,ai:modelReady(config),vision:visionReady(config),email:Boolean(mail),wechat:wechat.ready(user),search:Boolean(config.tavilyKey),accountName:config.wechatName||'品牌公众号',model:config.aiModel||null});
  app.get('/api/bootstrap',(req,res)=>res.json({user:req.user,services:status(req.user),sampleArticle,sampleMaterials,season:seasonAt()}));
  app.post('/api/auth/demo',(req,res)=>{auth.limit(`demo:${req.ip}`,30,600000);const s=auth.demo();setSession(res,s);res.json({email:s.email,workspace:s.workspace});});
  app.post('/api/auth/code',async(req,res)=>{res.json(await auth.send(req.body.email,req.ip));});
@@ -115,10 +118,7 @@ export function createApp(config,store){
   const materialStorage=storage.forWorkspace?.(req.user.workspace)||storage;
   const asset=await ingestMaterial(req.file,materialStorage,String(req.body.description||''));
   if(sourceKey)asset.sourceKey=sourceKey;
-  if(asset.kind==='image'){
-    try{asset.classification=await classifyImage(config,asset,storage);if(asset.classification.summary){asset.description=asset.classification.summary;asset.status='ready';}}
-    catch{asset.classification={status:'failed',summary:'',topicPath:[],tags:[],eventName:'',editionLabel:'',eventDate:null,confidence:null,reviewReason:'AI 分类暂未完成，可稍后重试或手动补充。'};}
-  }
+  if(asset.kind==='image')asset.classification=waitingClassification(visionReady(config));
   return asset;
  };
  const persistMaterial=async(asset,workspace)=>{
@@ -131,7 +131,9 @@ export function createApp(config,store){
   auth.limit(`upload:${req.user.workspace}`,60,3600000);
   assertCapacity(await materialsFor(req.user.workspace),req.file.size);
   const asset=await processUploadedMaterial(req);
-  await persistMaterial(asset,req.user.workspace);res.status(201).json(publicAsset(asset));
+  await persistMaterial(asset,req.user.workspace);
+  res.status(201).json(publicAsset(asset));
+  classifier.enqueue(req.user.workspace,asset.id);
  });
  app.post('/api/materials/local-sync',upload.single('file'),async(req,res)=>{
   if(!req.file)throw new AppError('请选择本地图片。');
@@ -161,6 +163,7 @@ export function createApp(config,store){
     await persistMaterial(asset,workspace);
   }
   res.status(resultStatus==='created'?201:200).json({status:resultStatus,asset:publicAsset(asset)});
+  classifier.enqueue(workspace,asset.id);
  });
  app.get('/api/materials/:id/file',async(req,res)=>{
   const a=await materialStore.get(req.params.id,req.user.workspace);if(!a)throw new AppError('素材不存在。',404);
@@ -190,14 +193,12 @@ export function createApp(config,store){
  });
  app.post('/api/materials/:id/classify',async(req,res)=>{
   const a=await materialStore.get(req.params.id,req.user.workspace);if(!a||a.kind!=='image')throw new AppError('图片素材不存在。',404);
+  if(!visionReady(config))throw new AppError('尚未配置视觉模型。',503);
+  if(['queued','processing'].includes(a.classification?.status))return res.json(publicAsset(a));
   auth.limit(`classify:${req.user.workspace}`,20,3600000);
-  try{
-    const classification=await classifyImage(config,a,storage);
-    res.json(await materialStore.put(a.id,req.user.workspace,{...a,classification,description:classification.summary||a.description,status:classification.summary?'ready':a.status}));
-  }catch{
-    const classification={...(a.classification||{}),status:'failed',reviewReason:'AI 分类暂未完成，可稍后重试或手动补充。'};
-    res.json(await materialStore.put(a.id,req.user.workspace,{...a,classification}));
-  }
+  const updated=await materialStore.put(a.id,req.user.workspace,{...a,classification:waitingClassification(true)});
+  res.json(publicAsset(updated));
+  classifier.enqueue(req.user.workspace,a.id);
  });
  app.post('/api/materials/:id/describe',async(req,res)=>{
   const a=await materialStore.get(req.params.id,req.user.workspace);if(!a||a.kind!=='image')throw new AppError('图片不存在。',404);

@@ -9,7 +9,7 @@ const timelineDate=asset=>asset.capturedAt||'';
 const timelineYear=asset=>timelineDate(asset).slice(0,4);
 const displayDate=value=>value?new Date(`${value}T00:00:00+08:00`).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}):'';
 const uploadDate=value=>value?new Date(value).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}):'';
-const statusLabel={pending:'待识别',suggested:'AI 建议', 'needs-review':'待确认',failed:'识别失败',confirmed:'已确认'};
+const statusLabel={pending:'待识别',queued:'排队识别',processing:'正在识别',suggested:'AI 建议', 'needs-review':'待确认',failed:'识别失败',confirmed:'已确认'};
 const dateSourceLabel={exif:'图片属性',filename:'文件名',manual:'手动补充'};
 
 export function MaterialLibrary({materials,selected,onSelect,onUpload,onRefresh,notify,services,picker=false,onDone,localLibrary,onRegisterLocalDirectory,onReauthorizeLocalDirectory,onSyncLocalMaterials}){
@@ -17,6 +17,11 @@ export function MaterialLibrary({materials,selected,onSelect,onUpload,onRefresh,
  const input=useRef(null),photoInput=useRef(null);
  async function loadTopics(){try{const result=await api('/material-topics');setTopics(result.topics||[]);}catch(error){notify(error.message,'error');}}
  useEffect(()=>{loadTopics();},[]);
+ useEffect(()=>{
+  if(!materials.some(asset=>['queued','processing'].includes(asset.classification?.status)))return;
+  const timer=setInterval(()=>{onRefresh().then(loadTopics).catch(()=>{});},4000);
+  return ()=>clearInterval(timer);
+ },[materials,onRefresh]);
  useEffect(()=>{setBatchSelected(ids=>ids.filter(id=>materials.some(asset=>asset.id===id&&!asset.sample)));},[materials]);
  const getTopic=path=>topics.find(topic=>pathKey(topic.topicPath)===pathKey(path));
  const matchesTopic=asset=>!topicFilter.length||topicFilter.every((part,index)=>asset.classification?.topicPath?.[index]===part);
@@ -63,7 +68,7 @@ export function MaterialLibrary({materials,selected,onSelect,onUpload,onRefresh,
  }
  async function classify(asset){
   setSaving(true);
-  try{const updated=await api(`/materials/${asset.id}/classify`,{method:'POST'});setEdit(current=>current?.id===asset.id?{...current,...updated}:current);await onRefresh();await loadTopics();notify(updated.classification?.status==='suggested'?'AI 已完成素材分类，请核对后使用。':'图片已保存，分类信息仍待确认。');}
+  try{const updated=await api(`/materials/${asset.id}/classify`,{method:'POST'});setEdit(current=>current?.id===asset.id?{...current,...updated}:current);await onRefresh();notify(['queued','processing'].includes(updated.classification?.status)?'图片已进入识别队列，稍后会显示分类建议。':'图片已保存，分类信息仍待确认。');}
   catch(error){notify(error.message,'error');}finally{setSaving(false);}
  }
  async function remove(asset){if(!window.confirm(`删除「${asset.name}」？原文件将从本地素材库删除。`))return;try{await api(`/materials/${asset.id}`,{method:'DELETE'});await onRefresh();await loadTopics();notify('素材已删除。');}catch(error){notify(error.message,'error');}}
@@ -100,7 +105,7 @@ export function MaterialLibrary({materials,selected,onSelect,onUpload,onRefresh,
      {asset.kind==='image'&&<div className="material-classification"><span className={`classification-badge ${classification.status||'pending'}`}>{statusLabel[classification.status]||'待分类'}</span>{topicPath.length>0&&<span className="topic-label">{topicPath.join(' / ')}</span>}{classification.eventName&&<span>{classification.eventName}</span>}
       <div className="material-dates">{date&&<span>图片时间 {displayDate(date)}{timeSource?` · ${timeSource}`:''}</span>}{classification.eventDate&&<span>活动 {displayDate(classification.eventDate)}</span>}{asset.createdAt&&<span>上传 {uploadDate(asset.createdAt)}</span>}</div>
      </div>}
-     <div><button className="text-button" onClick={()=>setEdit({...asset,classification:{...(asset.classification||{}),topicPath:asset.classification?.topicPath||[],tags:asset.classification?.tags||[]}})}>{asset.kind==='image'&&!topicPath.length?'整理素材信息':'查看与编辑'}</button>{asset.kind==='image'&&services.vision&&classification.status!=='confirmed'&&<button className="text-button classify-again" disabled={saving} onClick={()=>classify(asset)}><ArrowClockwise size={13}/>{classification.status==='failed'?'重试识别':classification.status==='pending'?'AI 分类':'重新识别'}</button>}{!batchMode&&!asset.sample&&<IconButton label={`删除 ${asset.name}`} onClick={()=>remove(asset)}><Trash size={17}/></IconButton>}</div>
+     <div><button className="text-button" onClick={()=>setEdit({...asset,classification:{...(asset.classification||{}),topicPath:asset.classification?.topicPath||[],tags:asset.classification?.tags||[]}})}>{asset.kind==='image'&&!topicPath.length?'整理素材信息':'查看与编辑'}</button>{asset.kind==='image'&&services.vision&&classification.status!=='confirmed'&&<button className="text-button classify-again" disabled={saving||['queued','processing'].includes(classification.status)} onClick={()=>classify(asset)}><ArrowClockwise size={13}/>{classification.status==='failed'?'重试识别':classification.status==='pending'?'AI 分类':['queued','processing'].includes(classification.status)?'识别中':'重新识别'}</button>}{!batchMode&&!asset.sample&&<IconButton label={`删除 ${asset.name}`} onClick={()=>remove(asset)}><Trash size={17}/></IconButton>}</div>
     </div>
    </div>;
   })}
@@ -123,6 +128,7 @@ export function MaterialLibrary({materials,selected,onSelect,onUpload,onRefresh,
 
 function classificationStatusMessage(classification={},visionReady=false){
  if(classification.status==='pending')return visionReady?'AI 分类待处理，可重新识别或手动填写专题。':'专题尚未确认，可手动填写专题路径后保存。';
+ if(['queued','processing'].includes(classification.status))return '图片已保存，AI 分类正在后台处理；可稍后刷新，或先手动填写。';
  if(classification.status==='failed')return classification.reviewReason||'AI 分类失败，可重试或手动填写专题。';
  if(classification.status==='needs-review')return classification.reviewReason||'部分分类信息需要核对。';
  if(classification.status==='suggested')return `AI 分类建议置信度 ${Math.round((classification.confidence||0)*100)}%，请核对后保存。`;

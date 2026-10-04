@@ -1,9 +1,13 @@
 import { AppError, parseArticle } from './domain.mjs';
 export function modelReady(config){return Boolean(config.aiKey&&config.aiBase&&config.aiModel);}
+export function visionReady(config){return Boolean(config.aiKey&&config.aiBase&&config.visionModel);}
 export async function modelChat(config,messages,model=config.aiModel) {
-  if(!modelReady(config))throw new AppError('尚未连接生成模型。请在服务端配置 AI_BASE_URL、AI_API_KEY 和 AI_MODEL。',503,'not_configured');
+  if(!config.aiKey||!config.aiBase||!model)throw new AppError('尚未连接模型。请在服务端配置模型地址、密钥和模型名称。',503,'not_configured');
+  const vision=model===config.visionModel&&messages.some(message=>Array.isArray(message.content));
+  const body={model,messages,temperature:vision?0:0.6,max_tokens:vision?600:5000,response_format:{type:'json_object'}};
+  if(vision&&/^qwen3-vl-/i.test(model))body.enable_thinking=false;
   let response;
-  try{response=await fetch(`${config.aiBase.replace(/\/$/,'')}/chat/completions`,{method:'POST',headers:{Authorization:`Bearer ${config.aiKey}`,'Content-Type':'application/json'},body:JSON.stringify({model,messages,temperature:0.6,max_tokens:5000,response_format:{type:'json_object'}}),signal:AbortSignal.timeout(90000)});}catch{throw new AppError('模型连接超时或不可达，文章尚未生成，请重试。',502);}
+  try{response=await fetch(`${config.aiBase.replace(/\/$/,'')}/chat/completions`,{method:'POST',headers:{Authorization:`Bearer ${config.aiKey}`,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(vision?45000:90000)});}catch{throw new AppError('模型连接超时或不可达，请稍后重试。',502);}
   if(!response.ok)throw new AppError(`模型服务返回 ${response.status}，请检查服务配置或额度。`,502);
   const result=await response.json();
   try{return JSON.parse(result.choices[0].message.content.replace(/^```(?:json)?\s*|\s*```$/g,''));}catch{throw new AppError('模型没有返回有效的结构化文章，请重试。',502);}
