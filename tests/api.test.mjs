@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { mkdtemp,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import sharp from 'sharp';
 import { createStore } from '../server/store.mjs';
 import { createApp } from '../server/app.mjs';
 
-async function fixture(mode='demo'){
+async function fixture(mode='demo',origin='http://localhost:4173'){
  const dir=await mkdtemp(path.join(tmpdir(),'studio-test-'));const store=createStore(':memory:');
- const app=createApp({mode,secret:'test',uploadDir:dir,origin:'http://localhost:4173'},store);
+ const app=createApp({mode,secret:'test',uploadDir:dir,origin},store);
  const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
  return {store,url:`http://127.0.0.1:${server.address().port}`,close:async()=>{await new Promise(r=>server.close(r));store.close();await rm(dir,{recursive:true,force:true});}};
 }
@@ -34,6 +35,37 @@ test('demo can persist uploaded material, generate local draft, and never claims
 });
 test('unsafe origin is refused before a local demo session is issued',async()=>{
  const f=await fixture();try{assert.equal((await fetch(f.url+'/api/auth/demo',{method:'POST',headers:{Origin:'https://evil.example'}})).status,403);}finally{await f.close();}
+});
+test('Tencent HTTPS origin accepts its own host and issues a secure session cookie',async()=>{
+ const origin='https://gzh.101-33-35-233.sslip.io';
+ const f=await fixture('demo',origin);try{
+  const response=await fetch(f.url+'/api/auth/demo',{method:'POST',headers:{Host:'gzh.101-33-35-233.sslip.io',Origin:origin}});
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('set-cookie'),/\bSecure\b/);
+ }finally{await f.close();}
+});
+test('separate demo sessions can upload, list, and download the same image',async()=>{
+ const f=await fixture();try{
+  const first=await fetch(f.url+'/api/auth/demo',{method:'POST'});
+  const second=await fetch(f.url+'/api/auth/demo',{method:'POST'});
+  const firstCookie=first.headers.get('set-cookie').split(';')[0];
+  const secondCookie=second.headers.get('set-cookie').split(';')[0];
+  const image=await sharp({create:{width:4,height:4,channels:3,background:'#88aa66'}}).png().toBuffer();
+  const form=new FormData();form.append('file',new Blob([image],{type:'image/png'}),'2026-10-03-cup.png');
+  const upload=await fetch(f.url+'/api/materials',{method:'POST',headers:{cookie:firstCookie},body:form});
+  const uploadText=await upload.text();
+  assert.equal(upload.status,201,uploadText);
+  const asset=JSON.parse(uploadText);
+  const list=await fetch(f.url+'/api/materials',{headers:{cookie:secondCookie}});
+  assert.equal(list.status,200);
+  assert.ok((await list.json()).some(item=>item.id===asset.id));
+  const downloaded=await fetch(f.url+`/api/materials/${asset.id}/file`,{headers:{cookie:secondCookie}});
+  assert.equal(downloaded.status,200);
+  assert.equal(downloaded.headers.get('content-type'),'image/jpeg');
+  const metadata=await sharp(Buffer.from(await downloaded.arrayBuffer())).metadata();
+  assert.equal(metadata.width,4);
+  assert.equal(metadata.height,4);
+ }finally{await f.close();}
 });
 
 test('explicit loopback proxy configuration preserves distinct client rate limits',async()=>{

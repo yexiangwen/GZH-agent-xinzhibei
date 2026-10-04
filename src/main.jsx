@@ -4,6 +4,7 @@ import { App } from "./App.jsx";
 import "./styles.css";
 import "./pages.css";
 import "./responsive.css";
+import "./material-library-updates.css";
 
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>

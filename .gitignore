@@ -5,5 +5,7 @@ dist/
 .env.*
 !.env.example
 .browser-profile/
+.tools/
 *.log
+deploy/tencent/Caddyfile
 artifacts/email-login-source.zip

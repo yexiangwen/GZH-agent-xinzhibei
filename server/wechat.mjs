@@ -1,5 +1,3 @@
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { AppError, inspectArticle, renderArticle } from './domain.mjs';
 const locks=new Set();
 export async function syncDraft(store,workspace,id,publish){
@@ -25,7 +23,7 @@ export async function syncDraft(store,workspace,id,publish){
     throw new AppError(message,502);
   }finally{locks.delete(key);}
 }
-export function createWechat(config,store){
+export function createWechat(config,store,materialStore={get:(id,workspace)=>store.get('material',id,workspace)}){
   let token=null,expires=0;
   const ready=user=>config.mode==='live'&&Boolean(config.wechatAppId&&config.wechatSecret&&config.wechatOwner)&&user?.email===config.wechatOwner;
   const request=async(endpoint,options={})=>{
@@ -47,9 +45,9 @@ export function createWechat(config,store){
       if(!ready(user))throw new AppError('当前工作空间尚未连接公众号。请完成服务端公众号配置和登录。',503,'not_configured');
       const accessToken=await access();
       const upload=async(id,cover)=>{
-        const asset=store.get('material',id,user.workspace);
+        const asset=await materialStore.get(id,user.workspace);
         if(!asset||asset.kind!=='image')throw new AppError('文章图片已不存在，请重新选择素材。',422);
-        const bytes=await readFile(path.join(config.uploadDir,asset.filename));
+        const bytes=await config.storage.read(asset.filename);
         const form=new FormData();form.append('media',new Blob([bytes],{type:'image/jpeg'}),'image.jpg');
         const endpoint=cover?'material/add_material':'media/uploadimg';
         return request(`${endpoint}?access_token=${encodeURIComponent(accessToken)}${cover?'&type=image':''}`,{method:'POST',body:form});
