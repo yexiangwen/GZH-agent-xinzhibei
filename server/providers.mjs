@@ -6,6 +6,7 @@ export async function modelChat(config,messages,model=config.aiModel) {
   const vision=model===config.visionModel&&messages.some(message=>Array.isArray(message.content));
   const body={model,messages,temperature:vision?0:0.6,max_tokens:vision?600:5000,response_format:{type:'json_object'}};
   if(vision&&/^qwen3-vl-/i.test(model))body.enable_thinking=false;
+  if(vision&&model==='deepseek/deepseek-flash')body.thinking={type:'disabled'};
   let response;
   try{response=await fetch(`${config.aiBase.replace(/\/$/,'')}/chat/completions`,{method:'POST',headers:{Authorization:`Bearer ${config.aiKey}`,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(vision?45000:90000)});}catch{throw new AppError('模型连接超时或不可达，请稍后重试。',502);}
   if(!response.ok)throw new AppError(`模型服务返回 ${response.status}，请检查服务配置或额度。`,502);
