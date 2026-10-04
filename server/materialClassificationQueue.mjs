@@ -6,7 +6,7 @@ export const waitingClassification=(ready=false)=>({
   reviewReason:ready?'图片已保存，正在等待 AI 分类。':'尚未连接视觉模型，可手动填写专题。',
 });
 
-export function createMaterialClassificationQueue(config,materialStore,storage,store){
+export function createMaterialClassificationQueue(config,materialStore,storage,store,resolveModel=()=>config){
   const jobs=[],queued=new Set();
   let running=false;
   const key=(workspace,id)=>`${workspace}:${id}`;
@@ -17,7 +17,7 @@ export function createMaterialClassificationQueue(config,materialStore,storage,s
     const contentHash=asset.contentHash;
     await materialStore.put(id,workspace,{...asset,classification:{...asset.classification,status:'processing',reviewReason:'AI 正在识别图片。'}});
     let classification;
-    try{classification=await classifyImage(config,asset,storage);}
+    try{classification=await classifyImage(resolveModel(workspace),asset,storage);}
     catch(error){
       console.error('Material classification failed:',error.message);
       classification={...asset.classification,status:'failed',reviewReason:'AI 分类暂未完成，可稍后重试或手动补充。'};
@@ -44,12 +44,14 @@ export function createMaterialClassificationQueue(config,materialStore,storage,s
   }
 
   function enqueue(workspace,id){
-    if(!visionReady(config)||queued.has(key(workspace,id)))return;
+    let ready=false;
+    try{ready=visionReady(resolveModel(workspace));}catch{return;}
+    if(!ready||queued.has(key(workspace,id)))return;
     queued.add(key(workspace,id));jobs.push([workspace,id]);setImmediate(drain);
   }
 
   function resume(){
-    if(!visionReady(config)||config.materialBackend!=='sqlite')return;
+    if(config.materialBackend!=='sqlite')return;
     for(const row of store.db.prepare("SELECT id,workspace,data FROM records WHERE kind='material'").all()){
       const asset=JSON.parse(row.data);
       if(asset.kind!=='image')continue;

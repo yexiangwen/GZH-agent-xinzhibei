@@ -67,3 +67,57 @@ test('separate demo sessions can upload, list, and download the same image',asyn
   assert.equal(metadata.height,4);
  }finally{await f.close();}
 });
+
+test('explicit loopback proxy configuration preserves distinct client rate limits',async()=>{
+ const store=createStore(':memory:');const app=createApp({mode:'demo',secret:'test',origin:'http://localhost:4173',trustProxy:true},store);
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
+ try{
+ const url=`http://127.0.0.1:${server.address().port}`;
+ for(const ip of ['203.0.113.1','203.0.113.2'])assert.equal((await fetch(url+'/api/auth/demo',{method:'POST',headers:{'X-Forwarded-For':ip}})).status,200);
+ const rows=store.db.prepare("SELECT key FROM limits WHERE key LIKE 'demo:%'").all().map(r=>r.key);
+ assert.deepEqual(rows.sort(),['demo:203.0.113.1','demo:203.0.113.2']);
+ }finally{await new Promise(r=>server.close(r));store.close();}
+});
+
+test('SMTP setup is local only and never returns or stores a plaintext password',async()=>{
+ const f=await fixture();try{
+ const body={host:'smtp.example.com',port:465,user:'sender@example.com',from:'sender@example.com',password:'smtp-private-secret'};
+ const response=await fetch(f.url+'/api/mail-settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ assert.equal(response.status,200);assert.equal((await response.json()).configured,true);
+ const state=await fetch(f.url+'/api/mail-settings');assert.equal((await state.text()).includes(body.password),false);
+ assert.equal(JSON.stringify(f.store.list('mail-settings','server')).includes(body.password),false);
+ const blocked=await fetch(f.url+'/api/mail-settings',{headers:{'X-Forwarded-For':'203.0.113.1'}});assert.equal(blocked.status,403);
+ const bootstrap=await fetch(f.url+'/api/bootstrap');assert.equal((await bootstrap.json()).services.email,true);
+ }finally{await f.close();}
+});
+
+test('manual edits persist, refresh risks, validate content and protect workspace and revision',async()=>{
+ const f=await fixture();try{
+ const login=await fetch(f.url+'/api/auth/demo',{method:'POST'}),cookie=login.headers.get('set-cookie').split(';')[0];
+ const original=await (await fetch(f.url+'/api/drafts/sample',{method:'POST',headers:{cookie}})).json();
+ const edit=(id,body)=>fetch(f.url+`/api/drafts/${id}`,{method:'PATCH',headers:{cookie,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const user=(await (await fetch(f.url+'/api/bootstrap',{headers:{cookie}})).json()).user;
+ f.store.put('draft',original.id,user.workspace,{...original,missingFacts:['活动地点待核实']});
+ const body={title:'新的标题',digest:'新的摘要',sections:original.sections.map(s=>({heading:s.heading,text:'这是最佳产品',imageId:'unowned-image'})),revision:original.updatedAt||original.createdAt,missingFacts:[],status:'synced',sources:[]};
+ const response=await edit(original.id,body);assert.equal(response.status,200);
+ const saved=await response.json();assert.equal(saved.id,original.id);assert.equal(saved.sections[0].imageId,original.sections[0].imageId);assert.ok(saved.risks.some(r=>r.code==='absolute'));assert.ok(saved.risks.some(r=>r.code==='missing-fact'));assert.deepEqual(saved.sources,original.sources);assert.equal(saved.status,'local');
+ assert.equal((await edit(original.id,body)).status,409);
+ assert.equal((await edit(original.id,{...body,revision:saved.updatedAt,title:''})).status,422);
+ const html=await (await fetch(f.url+`/api/drafts/${original.id}/export`,{headers:{cookie}})).text();assert.ok(html.includes('新的标题'));assert.ok(html.includes('这是最佳产品'));
+ f.store.put('draft','private','another-workspace',{...original,id:'private'});assert.equal((await edit('private',body)).status,404);
+ assert.equal((await fetch(f.url+`/api/drafts/${original.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).status,401);
+ }finally{await f.close();}
+});
+
+test('editing synced drafts makes a local copy and uncertain or syncing drafts stay protected',async()=>{
+ const f=await fixture();try{
+ const login=await fetch(f.url+'/api/auth/demo',{method:'POST'}),cookie=login.headers.get('set-cookie').split(';')[0];
+ const original=await (await fetch(f.url+'/api/drafts/sample',{method:'POST',headers:{cookie}})).json();
+ const user=(await (await fetch(f.url+'/api/bootstrap',{headers:{cookie}})).json()).user;
+ const synced={...original,status:'synced',mediaId:'wechat-original',syncedAt:'2026-10-01'};f.store.put('draft',original.id,user.workspace,synced);
+ const body={title:'校对后的文章',digest:original.digest,sections:original.sections,revision:original.createdAt};
+ const edit=()=>fetch(f.url+`/api/drafts/${original.id}`,{method:'PATCH',headers:{cookie,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const response=await edit();assert.equal(response.status,201);const copy=await response.json();assert.notEqual(copy.id,original.id);assert.equal(copy.parentId,original.id);assert.equal(copy.status,'local');assert.equal(copy.mediaId,undefined);assert.deepEqual(f.store.get('draft',original.id,user.workspace),synced);
+ for(const status of ['syncing','uncertain']){f.store.put('draft',original.id,user.workspace,{...synced,status});assert.equal((await edit()).status,409);}
+ }finally{await f.close();}
+});

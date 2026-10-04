@@ -9,3 +9,4 @@
 @media(max-width:760px){.local-library-card{display:none}}
 .mobile-photo-upload{display:none}
 @media(max-width:760px){.page-title>.mobile-photo-upload{display:inline-flex;margin:19px 0 0 8px;min-height:41px;padding:9px 11px;font-size:12px}}
+@media(max-width:760px){.model-settings{padding:18px}.model-field-grid{grid-template-columns:1fr;gap:0}.provider-tabs{gap:0}.provider-tabs button{padding:12px 9px;font-size:12px}.model-buttons{gap:8px}.model-buttons .primary,.model-buttons .secondary{font-size:12px;padding:10px 12px}.model-current{align-items:flex-start}.model-current>span{width:100%}}

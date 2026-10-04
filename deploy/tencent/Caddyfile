@@ -1,0 +1,9 @@
+gzh.101-33-35-233.sslip.io {
+    @developer path /api/mail-settings /api/mail-settings/*
+    handle @developer {
+        respond "Not found" 404
+    }
+    handle {
+        reverse_proxy 127.0.0.1:4174
+    }
+}

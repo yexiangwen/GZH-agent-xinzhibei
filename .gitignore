@@ -8,3 +8,4 @@ dist/
 .tools/
 *.log
 deploy/tencent/Caddyfile
+artifacts/email-login-source.zip

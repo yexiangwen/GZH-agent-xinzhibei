@@ -1,0 +1,21 @@
+[Unit]
+Description=GZH Content Studio
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=gzhstudio
+Group=gzhstudio
+WorkingDirectory=/opt/gzh-agent-5bd2a1a
+ExecStart=/usr/bin/node /opt/gzh-agent-5bd2a1a/server/index.mjs
+Environment=NODE_ENV=production
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/gzh-agent-5bd2a1a/.data
+
+[Install]
+WantedBy=multi-user.target
