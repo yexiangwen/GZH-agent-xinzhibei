@@ -110,14 +110,7 @@ export function createApp(config,store){
  });
  const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1,fields:2}});
  const materialsFor=workspace=>materialStore.list(workspace);
- const draftReferences=assetId=>config.materialBackend==='feishu'
-  ?store.db.prepare("SELECT data FROM records WHERE kind='draft'").all().some(row=>{
-    const draft=JSON.parse(row.data);return [draft.coverAssetId,...(draft.sources||[]),...(draft.sections||[]).map(section=>section.imageId)].includes(assetId);
-   })
-  :null;
- const isReferenced=(asset,workspace)=>config.materialBackend==='feishu'
-  ?draftReferences(asset.id)
-  :store.list('draft',workspace).some(d=>[d.coverAssetId,...d.sources,...d.sections.map(s=>s.imageId)].includes(asset.id));
+ const isReferenced=(asset,workspace)=>store.list('draft',workspace).some(d=>[d.coverAssetId,...(d.sources||[]),...(d.sections||[]).map(s=>s.imageId)].includes(asset.id));
  const assertCapacity=(assets,incomingSize,excludeId=null)=>{
   const remaining=assets.filter(asset=>asset.id!==excludeId);
   if(remaining.length>=200||remaining.reduce((sum,asset)=>sum+asset.size,0)+incomingSize>500*1024*1024)throw new AppError('当前工作空间素材容量已满，请删除不再使用的素材。',413);

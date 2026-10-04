@@ -7,7 +7,6 @@
     "dev": "vite",
     "server": "node server/index.mjs",
     "start": "node scripts/start-local.mjs",
-    "share:materials": "node scripts/share-materials.mjs",
     "test": "node --test tests/*.test.mjs",
     "build:client": "vite build",
     "build": "vite build && node scripts/prepare-sites-build.mjs",

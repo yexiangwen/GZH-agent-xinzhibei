@@ -1,14 +1,12 @@
 # 腾讯云素材库：从零部署操作单
 
-**最终要看到的结果：**你和朋友在不同设备打开 `https://gzh.101-33-35-233.sslip.io/materials`，输入同一个访问密码，能看见同一批图片；任一方上传后，另一方刷新就能看到。图片和 SQLite 数据库放在腾讯云轻量服务器 `GZH-agent` 上。本次不迁移电脑或飞书中的旧图片，所以第一次打开云端素材库可能是空的。
+**最终要看到的结果：**你和朋友在不同设备打开 `https://gzh.101-33-35-233.sslip.io/materials`，输入同一个访问密码，能看见同一批图片；任一方上传后，另一方刷新就能看到。图片和 SQLite 数据库放在腾讯云轻量服务器 `GZH-agent` 上。本次不迁移电脑中的旧图片，所以第一次打开云端素材库可能是空的。
 
 **先分清三个位置：**“电脑”指你现在的 Windows 电脑；“腾讯云控制台”指浏览器里的服务器管理页面；“服务器终端”指点击腾讯云的“登录”后出现的黑色命令窗口。下面所有 `sh` 代码块都粘贴到**服务器终端**，不能粘贴到 Windows 的 PowerShell。命令一块一块执行，看见预期结果再往下走。
 
-## 第 1 步：在电脑上准备部署文件
+## 第 1 步：准备 GitHub 分支
 
-最省步骤的方式是使用我生成的干净部署包 `tencent-material-library-batch-topic-2026-10-04.zip`，它在电脑上的完整路径是 `C:\Users\ty\Documents\GitHub\GZH-agent-xinzhibei\artifacts\tencent-material-library-batch-topic-2026-10-04.zip`。它只包含项目代码和示例配置，不含你电脑里的 `.env`、飞书密钥、SQLite 数据或 `node_modules`。**不要自己把整个项目文件夹压缩后上传**，以免把密钥带上去。
-
-如果想用 GitHub，也可以在 GitHub Desktop 中选择仓库 `GZH-agent-xinzhibei`，确认上方当前分支是 `codex/feishu`，点击顶部的 **Push origin**。随后打开 GitHub 上该分支，确认看得到 `deploy/tencent/compose.yaml`。GitHub 分支未推送前，服务器执行 `git clone` 拿不到这次代码。以下优先讲部署包方式；GitHub 下载方式放在第 4 步末尾。
+项目代码在 GitHub 的 `codex/feishu` 分支。这个分支名称是历史遗留名称，当前部署只使用腾讯云服务器上的 SQLite 素材库。确认 GitHub 上该分支包含 `deploy/tencent/compose.yaml`；服务器从这个分支拉取代码。服务器专用的 `.env`、SQLite 数据库、上传图片和密码不要放进 GitHub。
 
 ## 第 2 步：登录腾讯云服务器
 
@@ -23,7 +21,7 @@ pwd
 cat /etc/os-release
 ```
 
-`whoami` 会显示登录用户名，`pwd` 会显示你的主目录位置，记住这个位置，后面上传 ZIP 要用。`cat /etc/os-release` 会显示 Ubuntu、Debian、TencentOS、CentOS 等系统名字。如果 `whoami` 显示 `root`，而命令提示 `sudo: command not found`，后文命令去掉开头的 `sudo` 即可。
+`whoami` 会显示登录用户名，`pwd` 会显示你的主目录位置。`cat /etc/os-release` 会显示 Ubuntu、Debian、TencentOS、CentOS 等系统名字。如果 `whoami` 显示 `root`，而命令提示 `sudo: command not found`，后文命令去掉开头的 `sudo` 即可。
 
 ## 第 3 步：开放网页端口
 
@@ -44,7 +42,7 @@ sudo ss -ltnp | grep -E ':(80|443)[[:space:]]'
 
 **没有任何输出是正常的。**若有输出，说明已有程序占用网页端口，先不要强行停掉它；需要确定那个程序是什么，再把新网站接到现有代理中。
 
-## 第 4 步：安装 Docker，并把项目放到服务器
+## 第 4 步：安装 Docker，并从 GitHub 获取项目
 
 先看看 Docker 是否已安装：
 
@@ -52,7 +50,7 @@ sudo ss -ltnp | grep -E ':(80|443)[[:space:]]'
 sudo docker compose version
 ```
 
-若显示版本号，直接跳到下面“上传部署包”。若提示 `docker: command not found`，在**服务器终端**逐行执行：
+若显示版本号，直接跳到下面“获取代码”。若提示 `docker: command not found`，在**服务器终端**逐行执行：
 
 ```sh
 curl -fsSL https://get.docker.com -o get-docker.sh
@@ -63,19 +61,7 @@ sudo docker compose version
 
 最后一行必须显示 Compose 版本。若 Docker 已安装但只提示 `docker: 'compose' is not a docker command`，**不要重装 Docker**：Ubuntu/Debian 执行 `sudo apt-get update`、`sudo apt-get install -y docker-compose-plugin`；TencentOS/CentOS 执行 `sudo dnf install -y docker-compose-plugin`，然后重试 `sudo docker compose version`。这里采用 Docker 官方面向测试环境的便捷安装脚本；如果脚本报错，请停在这一步，记录错误，再按[对应 Linux 发行版的官方安装步骤](https://docs.docker.com/engine/install/)处理，不要反复运行安装脚本。[Docker 说明](https://docs.docker.com/engine/install/ubuntu/#install-using-the-convenience-script)、[Compose 插件说明](https://docs.docker.com/compose/install/linux/)
 
-**上传部署包：**回到腾讯云实例详情页，点击 **文件管理**。进入刚才 `pwd` 显示的主目录，点 **上传文件**，在 Windows 文件选择窗口中选中 `tencent-material-library-batch-topic-2026-10-04.zip`。上传完成后回到服务器终端执行：
-
-```sh
-cd ~
-ls -lh tencent-material-library-batch-topic-2026-10-04.zip
-unzip -o tencent-material-library-batch-topic-2026-10-04.zip
-cd GZH-agent-xinzhibei/deploy/tencent
-ls
-```
-
-`ls -lh` 应显示 ZIP 文件大小；最后一个 `ls` 应列出 `Dockerfile`、`compose.yaml`、`Caddyfile.example`。如果 `unzip: command not found`，Ubuntu/Debian 执行 `sudo apt-get update` 和 `sudo apt-get install -y unzip`；TencentOS/CentOS 执行 `sudo dnf install -y unzip`，然后重试解压。若你的文件管理上传到了别的目录，先用 `cd 上传到的目录`，再执行 `ls` 和 `unzip`。
-
-**GitHub 方式（不用 ZIP 时）：**先确认第 1 步已经 Push origin，然后在服务器终端执行：
+**获取代码：**如果服务器还没有项目目录，在服务器终端执行：
 
 ```sh
 cd ~
@@ -84,7 +70,9 @@ cd GZH-agent-xinzhibei/deploy/tencent
 ls
 ```
 
-若仓库是私有的，匿名 `git clone` 会失败；此时用上面的部署包方式，不要把 GitHub 账号密码写进命令或聊天。如果 `git: command not found`，先按系统发行版安装 Git，或直接走部署包方式。
+最后一个 `ls` 应列出 `Dockerfile`、`compose.yaml`、`Caddyfile.example`。如果服务器已有项目目录，请先备份其 `deploy/tencent/.env`、`Caddyfile` 和 `compose.override.yaml`，再在项目目录更新代码；不要覆盖服务器密码或清理 Docker 数据卷。若仓库是私有的，匿名克隆会失败，需要用你已授权的 GitHub 凭证。
+
+如果 `git: command not found`，先按系统发行版安装 Git。不要把 GitHub 账号密码写进命令或聊天。
 
 ## 第 5 步：设置站点地址和访问密码
 
@@ -97,7 +85,7 @@ cp Caddyfile.example Caddyfile
 cat .env
 ```
 
-`pwd` 末尾应是 `/GZH-agent-xinzhibei/deploy/tencent`；`cat .env` 应显示 `APP_MODE=demo` 和 `APP_ORIGIN=https://gzh.101-33-35-233.sslip.io`。**不要复制电脑上原来的 `.env`**，那里可能有飞书密钥。本部署的 `compose.yaml` 已强制选 SQLite。
+`pwd` 末尾应是 `/GZH-agent-xinzhibei/deploy/tencent`；`cat .env` 应显示 `APP_MODE=demo` 和 `APP_ORIGIN=https://gzh.101-33-35-233.sslip.io`。**不要复制电脑上原来的 `.env`**。本部署的 `compose.yaml` 已强制选 SQLite。
 
 现在给这个网页设访问密码。在服务器终端执行：
 
@@ -145,7 +133,7 @@ sudo docker compose ps
 2. **另一设备查看：**让朋友在另一台电脑或手机上打开同一 `https://gzh.101-33-35-233.sslip.io/materials`，输入同一账号和密码，进入演示工作空间并刷新，确认看到了第 1 张图。最好让手机关闭 Wi-Fi，用移动网络测一次。
 3. **另一设备上传：**让朋友再上传一张不同图片。你在自己的电脑打开**云端域名**并刷新，应看到第 2 张图。
 
-这三项都成功，才算完成跨设备验收。如果上传后显示“结果不确定”或网络中断，**先刷新列表查看是否已经入库，再重试**，避免重复上传。服务器上的新素材库不会自动显示旧飞书/电脑本地素材；本次按你的要求不迁移旧数据。
+这三项都成功，才算完成跨设备验收。如果上传后显示“结果不确定”或网络中断，**先刷新列表查看是否已经入库，再重试**，避免重复上传。服务器上的新素材库不会自动显示电脑本地素材；本次不迁移旧数据。
 
 ## 第 8 步：按现象排查
 
@@ -181,13 +169,13 @@ sudo docker cp "$(sudo docker compose ps -aq app):/app/.data" "./material-backup
 sudo docker compose start app
 ```
 
-备份目录包含图片、SQLite 数据库和会话密钥，要妥善保管。**当前这台服务器的 80/443 端口由系统 Caddy 占用**，更新应用时应在 `deploy/tencent` 目录只重建 `app`：`sudo docker compose up -d --build --no-deps app`。不要启动 Compose 中的 `caddy` 服务，否则端口会冲突。若用 ZIP 更新代码，保留现有的 `.env`、`compose.override.yaml` 和 Docker 数据卷。
+备份目录包含图片、SQLite 数据库和会话密钥，要妥善保管。**当前这台服务器的 80/443 端口由系统 Caddy 占用**，更新应用时应在 `deploy/tencent` 目录只重建 `app`：`sudo docker compose up -d --build --no-deps app`。不要启动 Compose 中的 `caddy` 服务，否则端口会冲突。更新 GitHub 代码时，保留现有的 `.env`、`compose.override.yaml`、`Caddyfile` 和 Docker 数据卷。
 
 ## 可选：接入低成本 AI 图片分类
 
 网站不需要在腾讯云服务器上安装视觉模型。上传请求先保存图片到现有数据卷并返回成功，之后服务器在后台逐张调用视觉模型。失败的图片会显示“识别失败”，可手动重试；已经入库的旧图片不会因为填入密钥就自动批量扣费。模型不会改写 EXIF 或文件名得出的图片时间；活动日期只在图片中明确可读时才作为建议显示。
 
-**当前已运行旧版网站时，先更新代码：**将本机 `artifacts/tencent-material-library-batch-topic-2026-10-04.zip` 上传到服务器的 `/home/ubuntu`，然后在服务器执行 `cd /home/ubuntu` 和 `unzip -o tencent-material-library-batch-topic-2026-10-04.zip`。压缩包不含 `deploy/tencent/.env`、`compose.override.yaml`、`Caddyfile` 或 Docker 数据卷，不会覆盖现有密钥与素材。完成下面的模型配置后，只重建 `app` 服务。
+**当前已运行旧版网站时，先更新代码：**在服务器的项目目录拉取最新分支，保留 `deploy/tencent/.env`、`compose.override.yaml`、`Caddyfile` 和 Docker 数据卷。完成下面的模型配置后，只重建 `app` 服务。
 
 1. 在[腾讯云 TokenHub 控制台](https://console.cloud.tencent.com/lkeap/tokenhub)开通 **DeepSeek-V4.1-Flash 原厂直供**，创建专供这个网站使用的 API Key，并确认开通的是**广州**还是**新加坡**地域。Key 与接口地址必须属于同一地域；跨地域不能调用。[API 使用说明](https://cloud.tencent.com/document/product/1823/130078)
 2. 在服务器执行 `cd ~/GZH-agent-xinzhibei/deploy/tencent`，再执行 `nano .env`。保留原有的 `APP_MODE` 和 `APP_ORIGIN`；若之前配置过百炼，先把旧的 `AI_BASE_URL`、`AI_API_KEY`、`AI_VISION_MODEL` 三行替换为以下三行，不要重复添加：
