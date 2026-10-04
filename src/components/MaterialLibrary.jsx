@@ -11,7 +11,7 @@ const displayDate=value=>value?new Date(`${value}T00:00:00+08:00`).toLocaleDateS
 const uploadDate=value=>value?new Date(value).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}):'';
 const dateSourceLabel={exif:'图片属性',filename:'文件名',manual:'手动补充'};
 
-export function MaterialLibrary({materials,selected,onSelect,onRefresh,notify,services,picker=false,onDone,localLibrary,onRegisterLocalDirectory,onReauthorizeLocalDirectory,onSyncLocalMaterials}){
+export function MaterialLibrary({materials,selected,onSelect,onRefresh,notify,services,picker=false,onDone,onSettings,localLibrary,onRegisterLocalDirectory,onReauthorizeLocalDirectory,onSyncLocalMaterials}){
  const [search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[timeFilter,setTimeFilter]=useState('all'),[exactDate,setExactDate]=useState(''),[reviewFilter,setReviewFilter]=useState('all'),[topicFilter,setTopicFilter]=useState([]),[edit,setEdit]=useState(null),[saving,setSaving]=useState(false),[uploadProgress,setUploadProgress]=useState(null),[topics,setTopics]=useState([]),[batchMode,setBatchMode]=useState(false),[batchSelected,setBatchSelected]=useState([]),[bulkDeleting,setBulkDeleting]=useState(false);
  const input=useRef(null),photoInput=useRef(null);
  async function loadTopics(){try{const result=await api('/material-topics');setTopics(result.topics||[]);}catch(error){notify(error.message,'error');}}
@@ -88,11 +88,15 @@ export function MaterialLibrary({materials,selected,onSelect,onRefresh,notify,se
   finally{setUploadProgress(null);}
  }
  const uploading=uploadProgress!==null;
+ const localPreview=['localhost','127.0.0.1'].includes(window.location.hostname);
+ const sharedBackend=localPreview&&!['localhost','127.0.0.1'].includes(new URL(__MATERIAL_API_TARGET__).hostname);
  const selectedTopic=getTopic(topicFilter);
  const timelineYears=[...new Set(selectedTopic?.years||topics.flatMap(topic=>topic.years||[]))].sort((a,b)=>b.localeCompare(a));
  const setClassification=(key,value)=>setEdit(current=>({...current,classification:{...(current.classification||{}),[key]:value}}));
  return <div className={picker?'library picker':'page library'}>
   {!picker&&<div className="page-title"><div><span className="eyebrow">YOUR MATERIALS</span><h1>让每一份素材，都成为创作的底气。</h1><p>按专题和图片时间整理活动、产品或日常物件图片，写作时随时调用。</p></div><button className="primary" disabled={uploading} onClick={()=>input.current.click()}>{uploading?<Busy text={`上传中 ${uploadProgress.done}/${uploadProgress.total}`}/>:<><UploadSimple size={19}/>批量上传素材</>}</button><button className="secondary mobile-photo-upload" disabled={uploading} onClick={()=>photoInput.current.click()}>{uploading?`上传中 ${uploadProgress.done}/${uploadProgress.total}`:'从相册批量上传'}</button></div>}
+  {!picker&&localPreview&&<div className="library-connection-notice" role="status"><strong>{sharedBackend?'本机页面已连接云端素材库':'当前是独立的本机素材库'}</strong><span>{sharedBackend?'这个页面的上传、图片和 AI 分类都由腾讯云同一台服务器处理；手机端也能看到这里的新素材。':'本机模式的数据不会自动同步到腾讯云；请用默认启动方式连接共享后端。'}</span></div>}
+  {!picker&&!services.vision&&<div className="library-connection-notice warning" role="status"><strong>当前服务未接通图片识别</strong><span>{services.modelError||'上传仍会保存图片，但不会生成专题。API Key 只保存在实际运行的服务端，不会随 GitHub 代码同步。'}</span>{onSettings&&<button type="button" className="text-button" onClick={onSettings}>检查模型设置</button>}</div>}
   {uploading&&<div className="library-upload-progress" role="status" aria-live="polite">正在上传第 {Math.min(uploadProgress.done+1,uploadProgress.total)} / {uploadProgress.total} 份素材，请不要关闭页面。</div>}
   {!picker&&localLibrary&&<section className={`local-library-card ${localLibrary.status==='scanning'?'is-scanning':''}`} aria-live="polite">
    <div className="local-library-copy"><strong>本地素材库{localLibrary.directoryName?` · ${localLibrary.directoryName}`:''}</strong>

@@ -19,3 +19,7 @@ test('vision selections exclude text-only presets and allow no vision model',()=
  assert.ok(!modelOptions('glm','vision').some(row=>row.id==='glm-5'));
  assert.ok(modelOptions('anthropic','vision').some(row=>row.id==='claude-sonnet-5-5'));
 });
+
+test('Tencent TokenHub DeepSeek V4.1 Flash uses the API ID granted to its key',()=>{
+ assert.ok(modelOptions('deepseek','vision').some(row=>row.id==='deepseek-v4.1-flash'));
+});

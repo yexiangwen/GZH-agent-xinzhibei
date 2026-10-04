@@ -5,6 +5,7 @@
 // https://docs.bigmodel.cn/cn/guide/models/text/glm-4
 // https://docs.z.ai/guides/llm/glm-5
 // https://docs.z.ai/guides/vlm/glm-4.6v
+// https://cloud.tencent.com/document/product/1823/130051
 const catalogs={
  anthropic:[
   ['claude-sonnet-5-5','Claude Sonnet 5.5',true],
@@ -15,8 +16,10 @@ const catalogs={
  openai:[['gpt-5.4','GPT-5.4',true],['gpt-5.4-mini','GPT-5.4 Mini',true],['gpt-5.4-nano','GPT-5.4 Nano',true]],
  deepseek:[
   ['deepseek-v4-pro','DeepSeek V4 Pro',false],
+  ['deepseek-v4.1-flash','DeepSeek V4.1 Flash（腾讯云 TokenHub）',true],
+  ['deepseek/deepseek-flash','DeepSeek V4.1 Flash（腾讯云原厂服务）',true],
   ['deepseek-flash','DeepSeek V4.1 Flash',true],
-  ['deepseek-v4-flash','DeepSeek V4 Flash（兼容名称，调用 V4.1 Flash）',true],
+  ['deepseek-v4-flash','DeepSeek V4 Flash',false],
  ],
  glm:[['glm-5','GLM-5',false],['glm-4-plus','GLM-4 Plus',false],['glm-4.6v','GLM-4.6V',true]],
 };

@@ -20,7 +20,7 @@ export function createMaterialClassificationQueue(config,materialStore,storage,s
     try{classification=await classifyImage(resolveModel(workspace),asset,storage);}
     catch(error){
       console.error('Material classification failed:',error.message);
-      classification={...asset.classification,status:'failed',reviewReason:'AI 分类暂未完成，可稍后重试或手动补充。'};
+      classification={...asset.classification,status:'failed',reviewReason:`AI 分类失败：${error.message} 可在图片详情中重试，或手动补充专题。`};
     }
     const current=await materialStore.get(id,workspace);
     if(!current||current.contentHash!==contentHash||current.classification?.status!=='processing')return;

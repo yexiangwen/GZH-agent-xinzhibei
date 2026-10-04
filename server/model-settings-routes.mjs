@@ -14,7 +14,7 @@ export function mountModelSettingsRoutes(app,settings,auth){
   auth.limit(`model-test:${workspace}`,10,600000);testing.add(workspace);
   try{
    let result;
-   try{await testModelConnection(snapshot);result={ok:true,message:'连接测试通过，模型已返回有效文字。',at:new Date().toISOString()};}
+   try{await testModelConnection(snapshot);result={ok:true,message:snapshot.visionModel?'文章模型和图片模型均已返回有效文字。':'文章模型已返回有效文字；尚未配置图片模型。',at:new Date().toISOString()};}
    catch(e){result={ok:false,message:e instanceof AppError?e.message:'连接测试未完成，请检查配置后重试。',at:new Date().toISOString()};}
    res.json(settings.recordTest(workspace,provider,revision,result));
   }finally{testing.delete(workspace);}

@@ -23,6 +23,24 @@ test('connection probe is small, plain text, and does not send business context'
  try{await testModelConnection(cfg(f.url));}finally{await f.close();}
 });
 
+test('connection probe also sends an image when a vision model is configured',async()=>{
+ const calls=[];
+ const f=await mock((req,res,body)=>{calls.push(body);res.end(JSON.stringify({choices:[{message:{content:'OK'}}]}));});
+ try{
+  await testModelConnection({...cfg(f.url,'deepseek'),visionModel:'deepseek-v4.1-flash'});
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].model,'deepseek-v4.1-flash');
+  assert.equal(calls[1].messages[0].content[1].type,'image_url');
+  assert.match(calls[1].messages[0].content[1].image_url.url,/^data:image\/jpeg;base64,/);
+ }finally{await f.close();}
+});
+
+test('vision probe reports model access errors even when the text model works',async()=>{
+ let calls=0;
+ const f=await mock((req,res)=>{calls++;if(calls===2){res.statusCode=400;res.end('service ID does not exist');}else res.end(JSON.stringify({choices:[{message:{content:'OK'}}]}));});
+ try{await assert.rejects(()=>testModelConnection({...cfg(f.url,'deepseek'),visionModel:'deepseek-v4.1-flash'}),/图片模型|400/);}finally{await f.close();}
+});
+
 test('bad responses and errors are sanitized and redirects never forward credentials',async()=>{
  for(const item of [{status:401,body:'never-disclose-this'},{status:429,body:'secret'},{status:200,body:'<html>key never-disclose-this</html>'},{status:200,body:'{"error":"never-disclose-this"}'},{status:200,body:'{"choices":[{"message":{"content":""}}]}'},{status:200,body:'{"choices":[{"message":{"content":"not JSON"}}]}'}]){
  const f=await mock((req,res)=>{res.statusCode=item.status;res.end(item.body);});try{await assert.rejects(()=>modelChat(cfg(f.url),[{role:'user',content:'JSON'}]),e=>e.status===502&&!e.message.includes('never-disclose-this'));}finally{await f.close();}

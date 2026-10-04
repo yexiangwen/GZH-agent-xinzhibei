@@ -42,7 +42,7 @@ export function createModelSettings(store,config){
    providerName(provider);const state=edit(workspace,input.revision),old=state.providers[provider]||{};
    const baseUrl=normalizeModelBase(input.baseUrl),model=field(input.model,'文章模型',200,true),visionModel=field(input.visionModel??'','图片理解模型',200);
    const apiKey=field(input.apiKey??'','API Key',4096);if(/[\r\n]/.test(apiKey))throw new AppError('API Key 不能包含换行。',422);
-   const changed=baseUrl!==old.baseUrl||model!==old.model||Boolean(apiKey);
+   const changed=baseUrl!==old.baseUrl||model!==old.model||visionModel!==old.visionModel||Boolean(apiKey);
    return write(workspace,{...state,providers:{...state.providers,[provider]:{baseUrl,model,visionModel,key:apiKey?encrypt(apiKey,workspace,provider):old.key,test:changed?null:old.test||null}}});
   },
   clearKey(workspace,provider,revision){providerName(provider);const state=edit(workspace,revision);return write(workspace,{...state,activeProvider:state.activeProvider===provider?null:state.activeProvider,providers:{...state.providers,[provider]:{...state.providers[provider],key:null,test:null}}});},

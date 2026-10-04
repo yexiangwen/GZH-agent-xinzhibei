@@ -125,7 +125,7 @@ sudo docker compose ps
 
 第一次构建会下载 Node 镜像并安装依赖，可能需要几分钟。`ps` 中 `app` 最终应显示 **healthy**，`caddy` 应显示 **Up/运行中**；若刚启动只显示 `starting`，等约 30 秒再运行一次 `sudo docker compose ps`。Caddy 会为这个已解析的公共域名申请 HTTPS 证书。[Caddy 自动 HTTPS 说明](https://caddyserver.com/docs/automatic-https)
 
-在**电脑浏览器**打开：**https://gzh.101-33-35-233.sslip.io/materials**。弹出浏览器账号框时，用户名填 `studio`，密码填你在第 5 步输入的**明文密码**，不是哈希。进入网站后若看到“体验演示”，点击它。不要打开 `http://127.0.0.1:4173/materials` 来检查云端；`127.0.0.1` 只会连接这台电脑上的旧本地网站。
+在**电脑浏览器**打开：**https://gzh.101-33-35-233.sslip.io/materials**。弹出浏览器账号框时，用户名填 `studio`，密码填你在第 5 步输入的**明文密码**，不是哈希。进入网站后若看到“体验演示”，点击它。更新后的 main 也支持在本机运行 `npm start` 后打开 `http://127.0.0.1:4173/materials`；页面经本机代理连接这台腾讯云服务器，首次需要输入共享网站密码。`npm run start:local` 才是独立的本机素材库。
 
 ## 第 7 步：电脑和手机各上传一次，确认共享
 
@@ -183,10 +183,10 @@ sudo docker compose start app
    ```dotenv
    AI_BASE_URL=https://tokenhub.tencentmaas.com/v1
    AI_API_KEY=在这里填写你的TokenHub_API_Key
-   AI_VISION_MODEL=deepseek/deepseek-flash
+   AI_VISION_MODEL=deepseek-v4.1-flash
    ```
 
-   上例适用于**广州地域**；若在新加坡地域开通，将第一行改为 `AI_BASE_URL=https://tokenhub-intl.tencentmaas.com/v1`。只做图片分类时无需设置 `AI_MODEL`。按 `Ctrl+O`、回车、`Ctrl+X` 保存。不要把 `.env`、Key 或终端里显示的密钥发给别人。[图片理解格式](https://cloud.tencent.com/document/product/1823/136956) · [模型标识与能力](https://cloud.tencent.com/document/product/1823/130051)
+   上例适用于**广州地域**且 Key 授权的模型 ID 为 `deepseek-v4.1-flash`；若 Key 授权其他服务，必须填写控制台显示的那个准确 ID，不能只看模型显示名称。若在新加坡地域开通，将第一行改为 `AI_BASE_URL=https://tokenhub-intl.tencentmaas.com/v1`。只做图片分类时无需设置 `AI_MODEL`。按 `Ctrl+O`、回车、`Ctrl+X` 保存。不要把 `.env`、Key 或终端里显示的密钥发给别人。[图片理解格式](https://cloud.tencent.com/document/product/1823/136956) · [模型标识与能力](https://cloud.tencent.com/document/product/1823/130051)
 3. 在同一目录执行：
 
    ```sh

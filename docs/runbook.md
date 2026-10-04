@@ -13,7 +13,7 @@ cd 'C:\Users\20103\Documents\ChatGPT\公众号agent\studio'
 npm.cmd start
 ```
 
-浏览器打开 `http://127.0.0.1:4173/`。API 监听 `127.0.0.1:4174`。两个服务都仅监听本机；要从手机测试，使用浏览器设备模拟或后续部署 HTTPS 环境，不能直接从手机访问此回环地址。
+浏览器打开 `http://127.0.0.1:4173/`。当前 `npm start` 默认将 `/api` 转发到团队腾讯云服务器，本机页面里的图片也会上传到共享空间；首次连接需网站访问密码，模型 Key 只在云端。`npm run start:local` 才会启动独立的本机 API（`127.0.0.1:4174`）。手机不能访问电脑的回环地址，应打开团队腾讯云 HTTPS 入口。
 
 `npm run build` 构建网页。`npm test` 验证后端边界与模板打包。`npm run server` 单独启动 API，并提供已构建的静态页面（地址端口取 API_PORT）。开发阶段推荐 `npm start` 保持前后端同源代理。
 
