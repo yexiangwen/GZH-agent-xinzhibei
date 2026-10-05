@@ -2,6 +2,7 @@ import { useEffect,useRef,useState } from 'react';
 import { MagnifyingGlass,UploadSimple,Plus,Check,Trash,Books,CalendarBlank,Tag,ArrowClockwise } from '@phosphor-icons/react';
 import { Modal,IconButton,Busy,AssetIcon } from './Shared.jsx';
 import { api,fileSize } from '../api.js';
+import { collectDirectoryMaterials } from '../localMaterialLibrary.js';
 
 const imageTabs=[['all','全部素材'],['image','图片'],['document','文档'],['terminology','品牌术语']];
 const pathKey=path=>JSON.stringify(Array.isArray(path)?path:[]);
@@ -12,8 +13,8 @@ const uploadDate=value=>value?new Date(value).toLocaleDateString('zh-CN',{timeZo
 const dateSourceLabel={exif:'图片属性',filename:'文件名',manual:'手动补充'};
 
 export function MaterialLibrary({materials,selected,onSelect,onRefresh,notify,services,picker=false,onDone,onSettings,localLibrary,onRegisterLocalDirectory,onReauthorizeLocalDirectory,onSyncLocalMaterials}){
- const [search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[timeFilter,setTimeFilter]=useState('all'),[exactDate,setExactDate]=useState(''),[reviewFilter,setReviewFilter]=useState('all'),[topicFilter,setTopicFilter]=useState([]),[edit,setEdit]=useState(null),[saving,setSaving]=useState(false),[uploadProgress,setUploadProgress]=useState(null),[topics,setTopics]=useState([]),[batchMode,setBatchMode]=useState(false),[batchSelected,setBatchSelected]=useState([]),[bulkDeleting,setBulkDeleting]=useState(false);
- const input=useRef(null),photoInput=useRef(null);
+ const [search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[timeFilter,setTimeFilter]=useState('all'),[exactDate,setExactDate]=useState(''),[reviewFilter,setReviewFilter]=useState('all'),[topicFilter,setTopicFilter]=useState([]),[edit,setEdit]=useState(null),[saving,setSaving]=useState(false),[uploadProgress,setUploadProgress]=useState(null),[folderScanning,setFolderScanning]=useState(false),[topics,setTopics]=useState([]),[batchMode,setBatchMode]=useState(false),[batchSelected,setBatchSelected]=useState([]),[bulkDeleting,setBulkDeleting]=useState(false);
+ const input=useRef(null),photoInput=useRef(null),folderInput=useRef(null);
  async function loadTopics(){try{const result=await api('/material-topics');setTopics(result.topics||[]);}catch(error){notify(error.message,'error');}}
  useEffect(()=>{loadTopics();},[]);
  useEffect(()=>{
@@ -28,7 +29,7 @@ export function MaterialLibrary({materials,selected,onSelect,onRefresh,notify,se
  const visibleTopics=topicPaths.filter(path=>!search||path.some(part=>part.toLowerCase().includes(search.toLowerCase()))||path.join(' / ').toLowerCase().includes(search.toLowerCase()));
  const visible=materials.filter(asset=>{
   const classification=asset.classification||{},year=timelineYear(asset);
-  const searchable=(asset.kind==='image'?[...(classification.topicPath||[]),(classification.topicPath||[]).join(' / ')]:[asset.name,asset.description,asset.text]).filter(Boolean).join(' ').toLowerCase();
+  const searchable=(asset.kind==='image'?[...(classification.topicPath||[]),(classification.topicPath||[]).join(' / ')]:[...(classification.topicPath||[]),asset.name,asset.description,asset.text]).filter(Boolean).join(' ').toLowerCase();
   if(filter!=='all'&&asset.kind!==filter)return false;
   if(!searchable.includes(search.toLowerCase())||!matchesTopic(asset))return false;
   if(asset.sample&&(timeFilter==='missing-time'||reviewFilter==='topic'))return false;
@@ -72,32 +73,49 @@ export function MaterialLibrary({materials,selected,onSelect,onRefresh,notify,se
  }
  async function remove(asset){if(!window.confirm(`删除「${asset.name}」？原文件将从本地素材库删除。`))return;try{await api(`/materials/${asset.id}`,{method:'DELETE'});await onRefresh();await loadTopics();setEdit(null);notify('素材已删除。');}catch(error){notify(error.message,'error');}}
  function openEdit(asset){setEdit({...asset,topicDraft:(asset.classification?.topicPath||[]).join(' / '),classification:{...(asset.classification||{}),topicPath:asset.classification?.topicPath||[],tags:asset.classification?.tags||[]}});}
- async function uploadFiles(fileList){
-  const files=Array.from(fileList||[]);if(!files.length)return;
+ async function pickFolder(){
+  if(typeof window.showDirectoryPicker!=='function'){folderInput.current?.click();return;}
+  try{
+   const directory=await window.showDirectoryPicker({id:'studio-one-time-folder-upload',mode:'read'});
+   setFolderScanning(true);
+   const {files,skipped}=await collectDirectoryMaterials(directory);
+   setFolderScanning(false);
+   await uploadFiles(files,{folder:true,skippedCount:skipped});
+  }catch(error){if(error?.name!=='AbortError')notify(`读取文件夹失败：${error.message||'请重新选择文件夹。'}`,'error');}
+  finally{setFolderScanning(false);}
+ }
+ async function uploadFiles(fileList,{folder=false,skippedCount=0}={}){
+  const selectedFiles=Array.from(fileList||[]).map(item=>item?.file&&item?.relativePath?item:{file:item,relativePath:item?.webkitRelativePath||''});
+  if(!selectedFiles.length){if(folder)notify('这个文件夹没有支持的图片或文档，请选择含 JPG、PNG、WebP、PDF、DOCX、TXT 或 MD 文件的文件夹。','error');return;}
+  if(folder&&selectedFiles.some(item=>!item.relativePath)){notify('当前浏览器没有提供文件夹路径，请改用批量选择文件。','error');return;}
+  const files=folder?selectedFiles.filter(item=>/\.(jpe?g|png|webp|txt|md|pdf|docx)$/i.test(item.file.name)):selectedFiles;
+  const skipped=skippedCount+selectedFiles.length-files.length;
+  if(!files.length){notify('这个文件夹没有支持的图片或文档，请选择含 JPG、PNG、WebP、PDF、DOCX、TXT 或 MD 文件的文件夹。','error');return;}
   const uploaded=[],failed=[];setUploadProgress({done:0,total:files.length});
   try{
-   for(const [index,file] of files.entries()){
-    try{const form=new FormData();form.append('file',file);uploaded.push(await api('/materials',{method:'POST',body:form}));}
+   for(const [index,{file,relativePath}] of files.entries()){
+    try{const form=new FormData();form.append('file',file);if(folder)form.append('relativePath',relativePath);uploaded.push(await api('/materials',{method:'POST',body:form}));}
     catch(error){failed.push({name:file.name,message:error.message});}
     setUploadProgress({done:index+1,total:files.length});
    }
    if(uploaded.length){await onRefresh();await loadTopics();if(picker)uploaded.forEach(asset=>onSelect(asset.id));}
-   if(failed.length)notify(`已上传 ${uploaded.length} 份，${failed.length} 份失败（${failed[0].name}：${failed[0].message}）。请先刷新素材列表确认，再重试失败文件。`,'error');
-   else notify(`已上传 ${uploaded.length} 份素材。${services.vision?'图片会在后台生成专题建议。':'可在图片详情中手动命名专题。'}`);
+   if(failed.length)notify(`已上传 ${uploaded.length} 份，${failed.length} 份失败（${failed[0].name}：${failed[0].message}）。${skipped?`已跳过 ${skipped} 份不支持的文件。`:''}请先刷新素材列表确认，再重试失败文件。`,'error');
+   else notify(`已上传 ${uploaded.length} 份素材${skipped?`，跳过 ${skipped} 份不支持的文件`:''}。${folder?'文件夹名已作为专题；':''}${services.vision?'图片会在后台由 AI 核对并补充内容。':'可在图片详情中手动核对专题。'}`);
   }catch(error){notify(`上传后刷新失败：${error.message}。请先刷新素材列表确认，再重试。`,'error');}
   finally{setUploadProgress(null);}
  }
- const uploading=uploadProgress!==null;
+ const uploading=uploadProgress!==null||folderScanning;
+ const uploadActivity=folderScanning?'正在读取文件夹':uploadProgress?`上传中 ${uploadProgress.done}/${uploadProgress.total}`:'';
  const localPreview=['localhost','127.0.0.1'].includes(window.location.hostname);
  const sharedBackend=localPreview&&!['localhost','127.0.0.1'].includes(new URL(__MATERIAL_API_TARGET__).hostname);
  const selectedTopic=getTopic(topicFilter);
  const timelineYears=[...new Set(selectedTopic?.years||topics.flatMap(topic=>topic.years||[]))].sort((a,b)=>b.localeCompare(a));
  const setClassification=(key,value)=>setEdit(current=>({...current,classification:{...(current.classification||{}),[key]:value}}));
  return <div className={picker?'library picker':'page library'}>
-  {!picker&&<div className="page-title"><div><span className="eyebrow">YOUR MATERIALS</span><h1>让每一份素材，都成为创作的底气。</h1><p>按专题和图片时间整理活动、产品或日常物件图片，写作时随时调用。</p></div><button className="primary" disabled={uploading} onClick={()=>input.current.click()}>{uploading?<Busy text={`上传中 ${uploadProgress.done}/${uploadProgress.total}`}/>:<><UploadSimple size={19}/>批量上传素材</>}</button><button className="secondary mobile-photo-upload" disabled={uploading} onClick={()=>photoInput.current.click()}>{uploading?`上传中 ${uploadProgress.done}/${uploadProgress.total}`:'从相册批量上传'}</button></div>}
+  {!picker&&<div className="page-title"><div><span className="eyebrow">YOUR MATERIALS</span><h1>让每一份素材，都成为创作的底气。</h1><p>按专题和图片时间整理活动、产品或日常物件图片，写作时随时调用。</p><small className="folder-picker-help">上传整个文件夹请点绿色按钮；浏览器会让你选择文件夹，无需逐张点照片。</small></div><div className="material-upload-actions"><button type="button" className="primary folder-upload-button" disabled={uploading} onClick={pickFolder}><UploadSimple size={19}/>选择整个文件夹</button><button type="button" className="secondary" disabled={uploading} onClick={()=>input.current?.click()}>{uploading?<Busy text={uploadActivity}/>:<><UploadSimple size={19}/>选择单张或多张文件</>}</button><button type="button" className="secondary mobile-photo-upload" disabled={uploading} onClick={()=>photoInput.current?.click()}>{uploading?uploadActivity:'从相册批量上传'}</button></div></div>}
   {!picker&&localPreview&&<div className="library-connection-notice" role="status"><strong>{sharedBackend?'本机页面已连接云端素材库':'当前是独立的本机素材库'}</strong><span>{sharedBackend?'这个页面的上传、图片和 AI 分类都由腾讯云同一台服务器处理；手机端也能看到这里的新素材。':'本机模式的数据不会自动同步到腾讯云；请用默认启动方式连接共享后端。'}</span></div>}
   {!picker&&!services.vision&&<div className="library-connection-notice warning" role="status"><strong>当前服务未接通图片识别</strong><span>{services.modelError||'上传仍会保存图片，但不会生成专题。API Key 只保存在实际运行的服务端，不会随 GitHub 代码同步。'}</span>{onSettings&&<button type="button" className="text-button" onClick={onSettings}>检查模型设置</button>}</div>}
-  {uploading&&<div className="library-upload-progress" role="status" aria-live="polite">正在上传第 {Math.min(uploadProgress.done+1,uploadProgress.total)} / {uploadProgress.total} 份素材，请不要关闭页面。</div>}
+  {uploading&&<div className="library-upload-progress" role="status" aria-live="polite"><strong>{folderScanning?'正在读取文件夹中的素材':`正在上传 ${uploadProgress.done} / ${uploadProgress.total} 份素材`}</strong><span>请保持页面打开，完成后会显示上传结果。</span><progress aria-label="素材上传进度" max={uploadProgress?.total||1} value={folderScanning?undefined:uploadProgress.done}/></div>}
   {!picker&&localLibrary&&<section className={`local-library-card ${localLibrary.status==='scanning'?'is-scanning':''}`} aria-live="polite">
    <div className="local-library-copy"><strong>本地素材库{localLibrary.directoryName?` · ${localLibrary.directoryName}`:''}</strong>
     <p>{!localLibrary.supported?'当前浏览器不支持记住文件夹；你仍可使用下方手动上传。':localLibrary.directoryStatus==='loading'?'正在读取本地素材库设置…':localLibrary.directoryStatus==='unregistered'?'首次选择一个文件夹后，之后打开 agent 会自动扫描新图片。':localLibrary.directoryStatus==='needs-permission'?'文件夹授权需要恢复；已收录的素材仍可继续使用。':localLibrary.status==='scanning'?`正在扫描并整理图片${localLibrary.processed?` · 已处理 ${localLibrary.processed} 张`:''}…`:localLibrary.status==='complete'?'文件夹已连接，最近一次扫描已完成。':localLibrary.status==='partial'?'扫描已结束，部分文件需要处理。':localLibrary.status==='failed'?'扫描暂未完成，可稍后重试。':'文件夹已连接；打开 agent 时会自动扫描新增图片。'}</p>
@@ -121,17 +139,19 @@ export function MaterialLibrary({materials,selected,onSelect,onRefresh,notify,se
    const isSelected=batchMode?batchSelected.includes(asset.id):selected.includes(asset.id);
    return <div className={`material-card ${isSelected?'selected':''}`} key={asset.id}>
     <button className="material-visual" aria-label={batchMode?`批量选择 ${asset.name}`:picker?`选择 ${asset.name}`:asset.kind==='image'?`查看图片详情：${topicPath.join(' / ')||'待命名专题'}`:`选择 ${asset.name}`} aria-pressed={batchMode||picker?isSelected:undefined} disabled={batchMode&&asset.sample||bulkDeleting} onClick={()=>batchMode?toggleBatch(asset.id):picker||asset.kind!=='image'?onSelect(asset.id):openEdit(asset)}>{asset.kind==='image'?<img src={asset.url} alt="" loading="lazy" decoding="async"/>:<div className="document-preview"><AssetIcon asset={asset}/><p>{(asset.description||asset.text||'暂无文字说明').slice(0,90)}</p></div>}{(picker||batchMode||asset.kind!=='image')&&<span className="selection-indicator">{isSelected?<Check size={15} weight="bold"/>:<Plus size={15}/>}</span>}</button>
-    {asset.kind==='image'?<div className="material-topic-only"><span>{topicPath.join(' / ')||'待命名专题'}</span></div>:<div className="material-meta"><strong>{asset.name}</strong><small>{asset.sample?'示例素材':fileSize(asset.size)} · {asset.kind==='terminology'?'术语':'文档'}</small><div><button className="text-button" onClick={()=>openEdit(asset)}>查看与编辑</button>{!batchMode&&!asset.sample&&<IconButton label={`删除 ${asset.name}`} onClick={()=>remove(asset)}><Trash size={17}/></IconButton>}</div></div>}
+    {asset.kind==='image'?<div className="material-topic-only"><span>{topicPath.join(' / ')||'待命名专题'}</span></div>:<div className="material-meta"><strong>{asset.name}</strong>{topicPath.length>0&&<small>专题：{topicPath.join(' / ')}</small>}<small>{asset.sample?'示例素材':fileSize(asset.size)} · {asset.kind==='terminology'?'术语':'文档'}</small><div><button className="text-button" onClick={()=>openEdit(asset)}>查看与编辑</button>{!batchMode&&!asset.sample&&<IconButton label={`删除 ${asset.name}`} onClick={()=>remove(asset)}><Trash size={17}/></IconButton>}</div></div>}
    </div>;
   })}
    {!visible.length&&<div className="empty-state"><Books size={42} weight="duotone"/><h2>{search||timeFilter!=='all'||exactDate||reviewFilter!=='all'||topicFilter.length?'没有找到匹配素材':'这里还没有素材'}</h2><p>{materials.length===0?'上传图片后，系统会优先读取图片属性中的拍摄时间，其次识别文件名日期；专题可在素材编辑中补充。':exactDate?'这一天没有找到图片，可更换日期或清除筛选。':timeFilter==='missing-time'?'这些图片没有可靠的拍摄日期，可在素材编辑中手动补充。':reviewFilter==='topic'?'当前结果中没有待确认的专题。':search||timeFilter!=='all'?'换个专题或时间条件试试。':'先上传一份产品资料、活动大纲或图片。'}</p></div>}
   </div>
-  <div className="upload-strip"><UploadSimple size={22}/><div><strong>素材会留在当前工作空间</strong><p>一次可选择多张图片或多份文档；时间优先取 EXIF 拍摄日期，其次识别文件名日期。单个文件不超过 20 MB。</p></div><button className="secondary" disabled={uploading} onClick={()=>input.current.click()}>{uploading?`上传中 ${uploadProgress.done}/${uploadProgress.total}`:'批量选择文件'}</button></div>
+  <div className="upload-strip"><UploadSimple size={22}/><div><strong>素材会留在当前工作空间</strong><p>选择整个文件夹后，图片和 PDF、DOCX、TXT、MD 文档会一起上传，按文件夹名归入专题；AI 仍会逐张核对图片。图片时间优先取 EXIF，其次取文件名日期；单个文件不超过 20 MB。</p></div><button type="button" className="primary folder-upload-button" disabled={uploading} onClick={pickFolder}>选择整个文件夹</button><button type="button" className="secondary" disabled={uploading} onClick={()=>input.current?.click()}>{uploading?uploadActivity:'选择单张或多张文件'}</button></div>
   <input type="file" ref={input} className="visually-hidden" multiple accept=".jpg,.jpeg,.png,.webp,.txt,.md,.pdf,.docx" onChange={event=>{uploadFiles(event.target.files);event.target.value='';}}/>
   <input type="file" ref={photoInput} className="visually-hidden" multiple accept="image/jpeg,image/png,image/webp" onChange={event=>{uploadFiles(event.target.files);event.target.value='';}}/>
+  <input type="file" ref={folderInput} className="visually-hidden" multiple webkitdirectory="" aria-label="选择素材文件夹" onChange={event=>{uploadFiles(event.target.files,{folder:true});event.target.value='';}}/>
   {picker&&<div className="modal-footer"><span>已选 {selected.length} 份素材</span><button className="primary" disabled={uploading} onClick={onDone}>用于本篇创作</button></div>}
   {edit&&<Modal title={edit.kind==='image'?'图片详情':'素材内容与说明'} onClose={()=>setEdit(null)} wide><div className="asset-editor"><h3>{edit.kind==='image'?(edit.topicDraft||'待命名专题'):edit.name}</h3>{edit.kind==='image'&&<><img className="asset-editor-image" src={edit.url} alt={edit.name}/><div className="asset-detail-dates"><span>图片时间：{edit.capturedAt?`${displayDate(edit.capturedAt)} · ${dateSourceLabel[edit.capturedAtSource]||'来源待确认'}`:'暂无可靠图片时间'}</span><span>活动日期：{edit.classification?.eventDate?displayDate(edit.classification.eventDate):'未填写'}</span><span>上传日期：{edit.createdAt?uploadDate(edit.createdAt):'未知'}</span></div><p className="asset-detail-name">原文件：{edit.name}</p></>}<label>素材简介<textarea rows={4} value={edit.description||''} readOnly={edit.sample} onChange={event=>setEdit({...edit,description:event.target.value})} placeholder="补充图片内容或活动信息；请勿填写猜测的数据。"/></label>{edit.kind==='image'&&<>
    <label>专题名称（可自行命名或修改）<input value={edit.topicDraft||''} readOnly={edit.sample} onChange={event=>setEdit(current=>({...current,topicDraft:event.target.value}))} placeholder="例如：上海大学 / 体育节"/><small>可直接输入一个专题；用 / 分隔多级专题。保存后会以你的命名为准。</small></label>
+   {!!edit.classification?.folderTopicPath?.length&&<p className="helper">文件夹专题：{edit.classification.folderTopicPath.join(' / ')}{edit.classification?.aiTopicPath?.length?` · AI 建议：${edit.classification.aiTopicPath.join(' / ')}`:''}</p>}
    <label>辅助标签<input value={(edit.classification?.tags||[]).join('、')} readOnly={edit.sample} onChange={event=>setClassification('tags',event.target.value.split(/[、,，]/).map(tag=>tag.trim()).filter(Boolean))} placeholder="例如：操场、开幕式、合影"/></label>
    <label>活动名称<input value={edit.classification?.eventName||''} readOnly={edit.sample} onChange={event=>setClassification('eventName',event.target.value)} placeholder="例如：春季校园体育节"/></label>
    <label>活动日期<input type="date" value={edit.classification?.eventDate||''} readOnly={edit.sample} onChange={event=>setClassification('eventDate',event.target.value||null)}/></label>
@@ -143,9 +163,9 @@ export function MaterialLibrary({materials,selected,onSelect,onRefresh,notify,se
 
 function classificationStatusMessage(classification={},visionReady=false){
  if(classification.status==='pending')return visionReady?'AI 分类待处理，可重新识别或手动填写专题。':'专题尚未确认，可手动填写专题路径后保存。';
- if(['queued','processing'].includes(classification.status))return '图片已保存，AI 分类正在后台处理；可稍后刷新，或先手动填写。';
+ if(['queued','processing'].includes(classification.status))return classification.folderTopicPath?.length?'已按文件夹名填写专题，AI 正在后台核对；可稍后刷新。':'图片已保存，AI 分类正在后台处理；可稍后刷新，或先手动填写。';
  if(classification.status==='failed')return classification.reviewReason||'AI 分类失败，可重试或手动填写专题。';
  if(classification.status==='needs-review')return classification.reviewReason||'部分分类信息需要核对。';
- if(classification.status==='suggested')return `AI 分类建议置信度 ${Math.round((classification.confidence||0)*100)}%，请核对后保存。`;
+ if(classification.status==='suggested')return classification.folderTopicPath?.length?classification.reviewReason:`AI 分类建议置信度 ${Math.round((classification.confidence||0)*100)}%，请核对后保存。`;
  return classification.reviewReason||'';
 }

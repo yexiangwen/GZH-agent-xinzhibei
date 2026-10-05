@@ -4,6 +4,7 @@ const STORE_NAME = 'settings';
 const HANDLE_KEY = 'directoryHandle';
 const SUMMARY_KEY = 'scanSummary';
 const supportedExtensions = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+const folderUploadExtensions = new Set([...supportedExtensions, '.txt', '.md', '.pdf', '.docx']);
 const maxFileSize = 20 * 1024 * 1024;
 const registrationCache = new Map();
 
@@ -110,6 +111,25 @@ function extensionOf(name) {
   return dot < 0 ? '' : name.slice(dot).toLowerCase();
 }
 
+export async function collectDirectoryMaterials(handle) {
+  const files = [];
+  let skipped = 0;
+  async function visit(directory, parents) {
+    for await (const [name, entry] of directory.entries()) {
+      const parts = [...parents, name];
+      if (entry.kind === 'directory') {
+        await visit(entry, parts);
+      } else if (entry.kind === 'file' && folderUploadExtensions.has(extensionOf(name))) {
+        files.push({ file: await entry.getFile(), relativePath: parts.join('/') });
+      } else {
+        skipped++;
+      }
+    }
+  }
+  await visit(handle, [handle.name]);
+  return { files, skipped };
+}
+
 export async function scanMaterialDirectory(workspace, onFile, shouldCancel = () => false) {
   const registration = registrationCache.get(workspace) || await readRegistration(workspace);
   if (registration) registrationCache.set(workspace, registration);
@@ -155,7 +175,7 @@ export async function scanMaterialDirectory(workspace, onFile, shouldCancel = ()
           }
           const sourceKey = await sha256(`${registration.sourceId}/${parts.join('/')}`);
           const contentHash = await sha256(file);
-          await onFile({ file, sourceKey, contentHash });
+          await onFile({ file, sourceKey, contentHash, relativePath: [handle.name, ...parts].join('/') });
         } catch (error) {
           errors.push({ name, message: error.message || '文件读取或同步失败。' });
         }

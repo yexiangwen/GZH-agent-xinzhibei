@@ -6,15 +6,32 @@
   margin: -7px 0 18px;
 }
 
+.material-upload-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+.material-upload-actions button { white-space: nowrap; }
+.upload-strip .folder-upload-button { white-space: nowrap; }
+.folder-picker-help { display: block; max-width: 670px; margin-top: 10px; color: #58704f; font-size: 12px; line-height: 1.6; }
+
 .library-upload-progress {
-  margin: -18px 0 24px;
-  padding: 12px 16px;
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 110;
+  width: min(440px, calc(100vw - 24px));
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 14px 16px;
   border: 1px solid #d6e7d0;
   border-radius: 8px;
   background: #f1f7ed;
+  box-shadow: 0 8px 30px #1e331e24;
   color: #426a40;
   font-size: 13px;
 }
+.library-upload-progress strong { font-size: 14px; }
+.library-upload-progress span { font-size: 12px; }
+.library-upload-progress progress { width: 100%; height: 8px; accent-color: #426a40; }
 
 .library-connection-notice{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin:-14px 0 24px;padding:12px 16px;border:1px solid #dbe7d8;border-radius:8px;background:#f6faf4;color:#405b42;font-size:12px;line-height:1.7}
 .library-connection-notice.warning{border-color:#f0ddbd;background:#fff9ef;color:#805719}
@@ -105,8 +122,15 @@
 
 .material-date-search input:focus-visible { outline: 2px solid #819f88; outline-offset: 2px; }
 
+@media (max-width: 1050px) {
+  .material-upload-actions { justify-content: flex-start; margin-top: 18px; }
+}
+
 @media (max-width: 760px) {
-  .library-upload-progress { margin: -10px 0 18px; }
+  .material-upload-actions .folder-upload-button, .upload-strip .folder-upload-button { display: none; }
+  .material-upload-actions .mobile-photo-upload { display: inline-flex; margin: 0; }
+  .folder-picker-help { display: none; }
+  .library-upload-progress { bottom: 14px; }
   .material-topic-only { min-height: 44px; padding: 10px 15px; }
   .asset-detail-dates { flex-direction: column; }
   .library-batch-bar { align-items: stretch; }

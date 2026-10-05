@@ -54,13 +54,13 @@ export function App(){
    if(!isCurrent())return;
    let processed=0;
    setLocalLibrary(current=>({...current,status:'scanning',directoryStatus,directoryName,total:0,processed:0,created:0,updated:0,unchanged:0,skipped:0,failed:0,errors:[]}));
-   const result=await scanMaterialDirectory(workspace,async({file,sourceKey,contentHash})=>{
+   const result=await scanMaterialDirectory(workspace,async({file,sourceKey,contentHash,relativePath})=>{
     if(!isCurrent())throw new Error('工作空间已切换，本轮扫描已停止。');
     processed++;
     const sourceAsset=known.find(asset=>asset.sourceKey===sourceKey);
     if(sourceAsset?.contentHash===contentHash||known.some(asset=>asset.contentHash===contentHash))counts.unchanged++;
     else{
-     const form=new FormData();form.append('file',file,file.name);form.append('sourceKey',sourceKey);form.append('workspaceId',workspace);
+     const form=new FormData();form.append('file',file,file.name);form.append('sourceKey',sourceKey);form.append('workspaceId',workspace);form.append('relativePath',relativePath);
      try{
       const result=await api('/materials/local-sync',{method:'POST',body:form});
       if(!isCurrent())return;

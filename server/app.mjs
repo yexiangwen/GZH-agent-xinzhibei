@@ -7,6 +7,7 @@ import { AppError,inspectArticle,renderArticle,escapeHtml,parseArticle } from '.
 import { createAuth } from './auth.mjs';
 import { ingestMaterial,describeImage } from './materials.mjs';
 import { createMaterialClassificationQueue,waitingClassification } from './materialClassificationQueue.mjs';
+import { topicFromRelativePath,applyFolderTopic } from './folderTopics.mjs';
 import { createLocalMaterialStorage } from './materialStorage.mjs';
 import { createSqliteMaterialRepository } from './materialRepository.mjs';
 import { modelReady,visionReady,generateArticle } from './providers.mjs';
@@ -99,7 +100,7 @@ export function createApp(config,store){
  app.get('/api/materials',async(req,res)=>res.json((await materialStore.list(req.user.workspace)).map(x=>({...x,url:x.kind==='image'?`/api/materials/${x.id}/file`:undefined}))));
  app.get('/api/material-topics',async(req,res)=>{
   const workspace=req.user.workspace,groups=new Map();
-  for(const asset of (await materialStore.list(workspace)).filter(a=>a.kind==='image')){
+  for(const asset of (await materialStore.list(workspace)).filter(a=>a.kind==='image'||a.kind==='document')){
     const topicPath=normalizeTopicPath(imageClassification(asset).topicPath);if(!topicPath.length)continue;
     const key=topicKey(topicPath);let group=groups.get(key);
     if(!group){group={topicPath,years:new Set(),latestDate:null};groups.set(key,group);}
@@ -108,7 +109,7 @@ export function createApp(config,store){
   }
   res.json({topics:[...groups.values()].map(g=>({...g,years:[...g.years].sort((a,b)=>b.localeCompare(a))})).sort((a,b)=>a.topicPath.join('/').localeCompare(b.topicPath.join('/'),'zh-CN'))});
  });
- const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1,fields:2}});
+ const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1,fields:3}});
  const materialsFor=workspace=>materialStore.list(workspace);
  const isReferenced=(asset,workspace)=>store.list('draft',workspace).some(d=>[d.coverAssetId,...(d.sources||[]),...(d.sections||[]).map(s=>s.imageId)].includes(asset.id));
  const assertCapacity=(assets,incomingSize,excludeId=null)=>{
@@ -121,10 +122,15 @@ export function createApp(config,store){
  };
  const processUploadedMaterial=async(req,sourceKey=null)=>{
   normalizeUploadedFile(req.file);
+  const folderTopic=topicFromRelativePath(req.body.relativePath,req.file.originalname);
   const materialStorage=storage.forWorkspace?.(req.user.workspace)||storage;
   const asset=await ingestMaterial(req.file,materialStorage,String(req.body.description||''));
   if(sourceKey)asset.sourceKey=sourceKey;
-  if(asset.kind==='image')asset.classification=waitingClassification(visionAvailable(req.user.workspace));
+  if(asset.kind==='image'){
+   asset.classification=applyFolderTopic(waitingClassification(visionAvailable(req.user.workspace)),folderTopic);
+  }else if(asset.kind==='document'&&folderTopic.length){
+   asset.classification={status:'confirmed',topicPath:folderTopic,folderTopicPath:folderTopic,topicSource:'folder',tags:[],reviewReason:'已按文件夹名整理文档专题。'};
+  }
   return asset;
  };
  const persistMaterial=async(asset,workspace)=>{
@@ -134,7 +140,7 @@ export function createApp(config,store){
  const publicAsset=asset=>({...asset,url:asset.kind==='image'?`/api/materials/${asset.id}/file`:undefined});
  app.post('/api/materials',upload.single('file'),async(req,res)=>{
   if(!req.file)throw new AppError('请选择素材文件。');
-  auth.limit(`upload:${req.user.workspace}`,60,3600000);
+  auth.limit(`upload:${req.user.workspace}`,220,3600000);
   assertCapacity(await materialsFor(req.user.workspace),req.file.size);
   const asset=await processUploadedMaterial(req);
   await persistMaterial(asset,req.user.workspace);
@@ -148,7 +154,7 @@ export function createApp(config,store){
   if(!/^[a-f0-9]{64}$/.test(sourceKey))throw new AppError('本地图片来源标识无效。',400);
   const ext=path.extname(req.file.originalname).toLowerCase();
   if(!['.jpg','.jpeg','.png','.webp'].includes(ext))throw new AppError('本地素材库只收录 JPG、PNG 和 WebP 图片。',415);
-  auth.limit(`local-sync:${req.user.workspace}`,200,3600000);
+  auth.limit(`local-sync:${req.user.workspace}`,220,3600000);
   const workspace=req.user.workspace,current=await materialsFor(workspace),existing=current.find(asset=>asset.sourceKey===sourceKey);
   const contentHash=createHash('sha256').update(req.file.buffer).digest('hex');
   if(existing?.contentHash===contentHash)return res.json({status:'unchanged',asset:publicAsset(existing)});
@@ -160,6 +166,12 @@ export function createApp(config,store){
   let resultStatus='created';
   if(existing&&!referenced){
     const oldFilename=existing.filename;
+    if(existing.classification?.topicSource==='manual')asset.classification={
+     ...asset.classification,
+     topicPath:normalizeTopicPath(existing.classification.topicPath),
+     topicSource:'manual',
+     reviewReason:'保留之前手动修改的专题；AI 正在核对更新后的图片。',
+    };
     asset.id=existing.id;asset.createdAt=existing.createdAt;asset.updatedAt=new Date().toISOString();
     await persistMaterial(asset,workspace);
     if(oldFilename!==asset.filename)await storage.remove(oldFilename).catch(()=>{});
@@ -184,15 +196,21 @@ export function createApp(config,store){
   if(req.body.capturedAt!==undefined){capturedAt=normalizeDate(req.body.capturedAt);capturedAtSource=capturedAt?(req.body.capturedAtSource==='exif'||req.body.capturedAtSource==='filename'?req.body.capturedAtSource:'manual'):null;}
   if(req.body.classification&&typeof req.body.classification==='object'){
     const patch=req.body.classification;
+    const nextTopicPath=normalizeTopicPath(patch.topicPath??classification.topicPath);
+    const topicChanged=JSON.stringify(nextTopicPath)!==JSON.stringify(normalizeTopicPath(classification.topicPath));
+    const aiRunning=['queued','processing'].includes(classification.status);
     classification={
       ...classification,
       summary:String(patch.summary??classification.summary??'').slice(0,1200),
-      topicPath:normalizeTopicPath(patch.topicPath??classification.topicPath),
+      topicPath:nextTopicPath,
       tags:Array.isArray(patch.tags)?[...new Set(patch.tags.filter(x=>typeof x==='string').map(x=>x.trim().slice(0,48)).filter(Boolean))].slice(0,16):classification.tags||[],
       eventName:String(patch.eventName??classification.eventName??'').slice(0,120),
       editionLabel:String(patch.editionLabel??classification.editionLabel??'').trim().slice(0,80),
       eventDate:patch.eventDate===undefined?(classification.eventDate||null):normalizeDate(patch.eventDate),
-      status:'confirmed',confidence:1,reviewReason:'已由用户确认。',
+      status:aiRunning?classification.status:'confirmed',
+      confidence:aiRunning?classification.confidence:1,
+      topicSource:topicChanged||!aiRunning&&nextTopicPath.length?'manual':classification.topicSource||null,
+      reviewReason:aiRunning?'已保存修改，AI 仍在后台核对图片。':'已由用户确认。',
     };
   }
   res.json(await materialStore.put(a.id,req.user.workspace,{...a,description,text,kind,capturedAt,capturedAtSource,classification,status:(description.trim()||text.trim())?'ready':'needs-description'}));
@@ -202,7 +220,8 @@ export function createApp(config,store){
   if(!visionAvailable(req.user.workspace))throw new AppError('尚未配置视觉模型。',503);
   if(['queued','processing'].includes(a.classification?.status))return res.json(publicAsset(a));
   auth.limit(`classify:${req.user.workspace}`,20,3600000);
-  const updated=await materialStore.put(a.id,req.user.workspace,{...a,classification:waitingClassification(true)});
+  const selectedTopic=['folder','manual'].includes(a.classification?.topicSource)?a.classification.topicPath||[]:[];
+  const updated=await materialStore.put(a.id,req.user.workspace,{...a,classification:{...waitingClassification(true),topicPath:selectedTopic,folderTopicPath:a.classification?.folderTopicPath||[],topicSource:a.classification?.topicSource||null}});
   res.json(publicAsset(updated));
   classifier.enqueue(req.user.workspace,a.id);
  });

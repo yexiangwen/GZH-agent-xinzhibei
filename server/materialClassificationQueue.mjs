@@ -1,5 +1,6 @@
 import { classifyImage } from './materials.mjs';
 import { visionReady } from './providers.mjs';
+import { combineFolderAndAi } from './folderTopics.mjs';
 
 export const waitingClassification=(ready=false)=>({
   status:ready?'queued':'pending',summary:'',topicPath:[],tags:[],eventName:'',editionLabel:'',eventDate:null,confidence:null,
@@ -16,14 +17,17 @@ export function createMaterialClassificationQueue(config,materialStore,storage,s
     if(asset?.kind!=='image'||!['queued','processing'].includes(asset.classification?.status))return;
     const contentHash=asset.contentHash;
     await materialStore.put(id,workspace,{...asset,classification:{...asset.classification,status:'processing',reviewReason:'AI 正在识别图片。'}});
-    let classification;
-    try{classification=await classifyImage(resolveModel(workspace),asset,storage);}
+    let suggestion,errorMessage;
+    try{suggestion=await classifyImage(resolveModel(workspace),asset,storage);}
     catch(error){
       console.error('Material classification failed:',error.message);
-      classification={...asset.classification,status:'failed',reviewReason:`AI 分类失败：${error.message} 可在图片详情中重试，或手动补充专题。`};
+      errorMessage=error.message;
     }
     const current=await materialStore.get(id,workspace);
     if(!current||current.contentHash!==contentHash||current.classification?.status!=='processing')return;
+    const classification=errorMessage
+      ? {...current.classification,status:'failed',reviewReason:`AI 分类失败：${errorMessage} 可在图片详情中重试，或手动补充专题。`}
+      : combineFolderAndAi(current.classification,suggestion);
     await materialStore.put(id,workspace,{
       ...current,classification,
       description:classification.summary||current.description,
@@ -39,6 +43,8 @@ export function createMaterialClassificationQueue(config,materialStore,storage,s
         const [workspace,id]=jobs.shift();
         try{await process(workspace,id);}catch(error){console.error('Material classification queue failed:',error.message);}
         queued.delete(key(workspace,id));
+        const latest=await materialStore.get(id,workspace).catch(()=>null);
+        if(latest?.classification?.status==='queued')enqueue(workspace,id);
       }
     }finally{running=false;if(jobs.length)setImmediate(drain);}
   }
