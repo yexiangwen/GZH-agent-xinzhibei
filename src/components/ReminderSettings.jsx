@@ -6,7 +6,7 @@ const statusNames = { sent: '已发送', queued: '等待生成', generating: '�
 export function ReminderSettings({ user }) {
   const [data, setData] = useState(null), [busy, setBusy] = useState(''), [message, setMessage] = useState('');
   useEffect(() => { api('/reminders/settings').then(setData).catch(error => setMessage(error.message)); }, [user?.workspace]);
-  const settings = data?.settings || { enabled: false, categories: ['festival', 'solarTerm'] };
+  const settings = data?.settings || { enabled: false, categories: ['festival'] };
   const realAccount = Boolean(user && user.email !== 'demo@local.invalid');
   async function save(next) {
     setBusy('save'); setMessage('');
@@ -28,8 +28,9 @@ export function ReminderSettings({ user }) {
   }
   function category(name) { const categories = settings.categories.includes(name) ? settings.categories.filter(item => item !== name) : [...settings.categories, name]; save({ ...settings, categories }); }
   return <section className="model-settings reminder-settings">
-    <h2>节日与节气选题提醒</h2>
-    <p className="helper">提前约 7 天发送到登录邮箱。邮件中的链接需要再次确认；同意后只生成待审核草稿，不会自动群发。</p>
+    <h2>节日选题提醒</h2>
+    {data?.previewDate && <p className="helper">本机演示把日期设为 {data.previewDate}，方便体验中秋和国庆合并提醒；邮件和文章由模拟服务生成。</p>}
+    <p className="helper">相近节日会合成一个选题，例如“中秋节 × 国庆节”。提前约 7 天发到登录邮箱；节气可选。同意后生成待审核草稿。</p>
     {!realAccount && <p className="helper">请先用真实邮箱登录，才能收到提醒。</p>}
     <label className="reminder-option"><input type="checkbox" checked={settings.enabled} disabled={!realAccount || !data?.emailConfigured || Boolean(busy)} onChange={event => save({ ...settings, enabled: event.target.checked })}/> 开启邮件提醒</label>
     <div className="reminder-categories"><label><input type="checkbox" checked={settings.categories.includes('festival')} disabled={!realAccount || Boolean(busy)} onChange={() => category('festival')}/> 节日</label><label><input type="checkbox" checked={settings.categories.includes('solarTerm')} disabled={!realAccount || Boolean(busy)} onChange={() => category('solarTerm')}/> 节气</label></div>

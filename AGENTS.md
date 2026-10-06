@@ -55,3 +55,4 @@ The developer subsequently provisioned Tencent Cloud Lighthouse in China Hong Ko
 ## Seasonal reminders · 2026-10-06
 
 Let signed-in users opt in to festival and solar-term suggestions sent to their login mailbox through the existing SMTP service. The email decision link opens a read-only confirmation page; a one-time POST can approve or skip. Approval creates a local article draft from that workspace's relevant verified materials, with missing facts flagged for review. Do not automatically sync or publish it to WeChat from an email action. Keep reminder state and settings in SQLite, prevent duplicate sends, and resume queued drafts after restart.
+Festival reminders are the default. When two festivals are close together, suggest one combined theme that uses both elements, such as Mid-Autumn Festival and National Day. Solar terms remain an optional separate category; do not label combined holidays as solar terms.

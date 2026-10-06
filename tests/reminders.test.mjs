@@ -18,7 +18,7 @@ const setup=(overrides={})=>{
 
 test('festival and solar-term events have China-calendar dates and fixed identities',()=>{
  const events=upcomingEvents(now(),14);
- assert.ok(events.some(e=>e.id==='national-day'&&e.date==='2026-10-01'&&e.category==='festival'));
+ assert.ok(events.some(e=>e.id==='mid-autumn+national-day'&&e.date==='2026-09-25'&&e.category==='festival'&&e.angle.includes('中秋节')&&e.angle.includes('国庆节')));
  assert.ok(events.some(e=>e.category==='solarTerm'&&e.name==='寒露'));
  assert.equal(new Set(events.map(e=>`${e.id}:${e.date}`)).size,events.length);
 });
@@ -28,7 +28,7 @@ test('reminders require opt-in and repeated ticks send only one email per event 
   await f.reminders.tick();assert.equal(f.sent.length,0);
   f.reminders.saveSettings('workspace-a',{enabled:true,categories:['festival']});
   await f.reminders.tick();await f.reminders.tick();
-  assert.equal(f.sent.length,2);assert(f.sent.every(item=>item.to==='owner@example.com'));
+  assert.equal(f.sent.length,1);assert(f.sent.every(item=>item.to==='owner@example.com'));
   assert(f.sent.some(item=>/国庆节/.test(item.text)));
   assert.equal(f.reminders.list('workspace-b').length,0);
   assert.equal(f.reminders.list('workspace-a')[0].status,'sent');
@@ -45,8 +45,8 @@ test('viewing an email decision does nothing; a confirmed one-time approval crea
   assert.throws(()=>f.reminders.respond(token,'approve'),/处理|使用/);
   await f.reminders.runPending();await f.reminders.runPending();
   assert.equal(f.generated.length,1);
-  assert.equal(f.reminders.list('workspace-a').find(item=>item.eventId==='national-day').draftId,'draft-1');
-  assert.equal(f.sent.length,3);
+  assert.equal(f.reminders.list('workspace-a').find(item=>item.eventId==='mid-autumn+national-day').draftId,'draft-1');
+  assert.equal(f.sent.length,2);
  }finally{f.close();}
 });
 
@@ -55,7 +55,7 @@ test('skip does not call the model and expired decisions are rejected',async()=>
   f.reminders.saveSettings('workspace-a',{enabled:true,categories:['festival']});await f.reminders.tick();
   const token=decodeURIComponent(f.sent.find(item=>/国庆节/.test(item.text)).text.match(/token=([^&\s]+)/)[1]);
   f.reminders.respond(token,'skip');await f.reminders.runPending();
-  assert.equal(f.generated.length,0);assert.equal(f.reminders.list('workspace-a').find(item=>item.eventId==='national-day').status,'skipped');
+  assert.equal(f.generated.length,0);assert.equal(f.reminders.list('workspace-a').find(item=>item.eventId==='mid-autumn+national-day').status,'skipped');
  }finally{f.close();}
  current=now();const g=setup({clock:()=>current});try{
   g.reminders.saveSettings('workspace-a',{enabled:true,categories:['festival']});await g.reminders.tick();
@@ -73,7 +73,7 @@ test('a restarted worker resumes an approved draft task once',async()=>{
   const again=createReminders({store:f.store,mail:{read:()=>({configured:true}),sendMessage:async message=>f.sent.push(message)},origin:'https://example.com',clock:now,generate:async r=>{f.generated.push(r);return {draftId:'draft-1',synced:false}}});
   await again.resume();
   assert.equal(f.generated.length,1);
-  assert.equal(again.list('workspace-a').find(item=>item.eventId==='national-day').status,'completed');
+  assert.equal(again.list('workspace-a').find(item=>item.eventId==='mid-autumn+national-day').status,'completed');
  }finally{f.close();}
 });
 

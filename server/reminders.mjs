@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AppError } from './domain.mjs';
-import { upcomingEvents } from './reminderCalendar.mjs';
+import { chinaDate, upcomingEvents } from './reminderCalendar.mjs';
 
 const allowedCategories = new Set(['festival', 'solarTerm']);
 const hash = token => createHash('sha256').update(String(token)).digest('hex');
@@ -25,7 +25,7 @@ export function createReminders({ store, mail, origin, generate, clock = () => n
     return read(id);
   };
   const byToken = token => db.prepare('SELECT * FROM reminders WHERE tokenHash=?').get(hash(token));
-  const settings = workspace => store.get('reminder-settings', workspace, workspace) || { enabled: false, categories: ['festival', 'solarTerm'] };
+  const settings = workspace => store.get('reminder-settings', workspace, workspace) || { enabled: false, categories: ['festival'] };
   const saveSettings = (workspace, input) => {
     const categories = [...new Set(Array.isArray(input?.categories) ? input.categories : [])];
     if (categories.some(category => !allowedCategories.has(category))) throw new AppError('提醒类别无效。', 422);
@@ -66,6 +66,11 @@ export function createReminders({ store, mail, origin, generate, clock = () => n
       for (const event of events.filter(item => preference.categories.includes(item.category))) {
         const id = `${user.workspace}:${event.id}:${event.date}`;
         if (read(id)) continue;
+        // A combined festival email replaces its individual follow-up reminders.
+        if (event.category === 'festival' && !event.id.includes('+')) {
+          const recent = db.prepare('SELECT eventId FROM reminders WHERE workspace=? AND eventDate>=?').all(user.workspace, chinaDate(new Date(now().getTime() - 7 * 86400000)));
+          if (recent.some(item => item.eventId.split('+').includes(event.id))) continue;
+        }
         const token = randomBytes(32).toString('base64url');
         const expires = Date.parse(`${event.date}T23:59:59+08:00`);
         const claim=db.prepare('INSERT OR IGNORE INTO reminders (id,workspace,recipient,eventId,eventDate,eventName,category,angle,status,tokenHash,tokenExpires,updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')

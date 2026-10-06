@@ -24,7 +24,9 @@ export function upcomingEvents(now = new Date(), days = 7) {
   const start = chinaDate(now);
   const [year, month, day] = start.split('-').map(Number);
   const results = [];
-  for (let offset = 0; offset <= days; offset++) {
+  const lastDay = new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+  // Look ahead a little further so a nearby second festival can share one theme.
+  for (let offset = 0; offset <= days + 7; offset++) {
     const next = new Date(Date.UTC(year, month - 1, day + offset));
     const y = next.getUTCFullYear(), m = next.getUTCMonth() + 1, d = next.getUTCDate();
     const date = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
@@ -38,5 +40,22 @@ export function upcomingEvents(now = new Date(), days = 7) {
     const term = lunarDay.getJieQi();
     if (term) results.push({ id: `solar-${term}`, name: term, date, category: 'solarTerm', angle: `${term}时节的生活观察、活动或品牌内容` });
   }
-  return results;
+  const festivals = results.filter(event => event.category === 'festival');
+  const paired = new Set();
+  const merged = [];
+  for (let i = 0; i < festivals.length; i++) {
+    if (paired.has(i)) continue;
+    const first = festivals[i];
+    const nextIndex = festivals.findIndex((other, j) => j > i && !paired.has(j) &&
+      (Date.parse(`${other.date}T00:00:00Z`) - Date.parse(`${first.date}T00:00:00Z`)) <= 7 * 86400000);
+    if (nextIndex < 0) continue;
+    const second = festivals[nextIndex];
+    paired.add(i); paired.add(nextIndex);
+    merged.push({ id: `${first.id}+${second.id}`, name: `${first.name} × ${second.name}`,
+      date: first.date, category: 'festival', angle: `结合${first.name}的「${first.angle}」与${second.name}的「${second.angle}」，围绕真实素材形成一个主题。` });
+  }
+  return [...results.filter(event => event.category !== 'festival'),
+    ...festivals.filter((event, i) => !paired.has(i)), ...merged]
+    .filter(event => event.date <= lastDay)
+    .sort((a, b) => a.date.localeCompare(b.date));
 }

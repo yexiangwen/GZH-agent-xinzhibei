@@ -32,7 +32,7 @@ test('email decision GET is read-only and POST records one choice for the signed
     assert(['queued', 'generating', 'failed'].includes(app.locals.reminders.lookup(token).status));
     assert.equal((await fetch(`${base}/reminders/decision`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token, action: 'approve' }) })).status, 409);
     const history = await (await fetch(`${base}/api/reminders/settings`, { headers: { cookie } })).json();
-    assert(history.history.some(item => item.eventId === 'national-day' && item.status !== 'sent'));
+    assert(history.history.some(item => item.eventId === 'mid-autumn+national-day' && item.status !== 'sent'));
   } finally {
     await new Promise(resolve => server.close(resolve));
     store.close();
@@ -56,7 +56,7 @@ test('approved reminder drafts from matching materials in its own workspace only
     app.locals.reminders.respond(token, 'approve');
     await app.locals.reminders.runPending();
     assert.deepEqual(selected, [['own-doc']]);
-    const item = app.locals.reminders.list('workspace-a').find(row => row.eventId === 'national-day');
+    const item = app.locals.reminders.list('workspace-a').find(row => row.eventId === 'mid-autumn+national-day');
     assert.equal(item.status, 'completed');
     const draft = store.get('draft', item.draftId, 'workspace-a');
     assert.equal(draft.status, 'local');

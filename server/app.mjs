@@ -310,11 +310,12 @@ export function createApp(config,store){
   if(!modelReady(snapshot))throw new AppError('文章生成模型尚未配置，请先在工作空间设置中连接模型。',503);
   const prompt=`请为 ${eventDate} 的${eventName}准备一篇公众号草稿。建议方向：${angle}。只使用所选素材里明确记载的活动事实；若缺少时间、地点、人物或成果，请在 missingFacts 列出，不要编造已经发生的活动。请使用适合发布前审核的语气。`;
   const all=await materialStore.list(workspace);
+  const eventNames=eventName.split(' × ');
   const relevant=all.filter(asset=>{
    if(asset.kind==='image'&&asset.classification?.status!=='confirmed')return false;
    if(asset.kind==='document'&&asset.status!=='ready')return false;
    const words=[asset.name,asset.description,asset.text,...(asset.classification?.topicPath||[])].filter(Boolean).join(' ');
-   return words.includes(eventName)||eventName.includes('节')&&words.includes(eventName.replace('节',''));
+   return eventNames.some(name=>words.includes(name)||name.includes('节')&&words.includes(name.replace('节','')));
   }).sort((a,b)=>recommendationScore(b,prompt,[])-recommendationScore(a,prompt,[])).slice(0,20);
   const hasFacts=relevant.some(asset=>asset.kind==='document'&&asset.text?.trim());
   generating.add(workspace);
@@ -353,7 +354,7 @@ export function createApp(config,store){
  });
  app.get('/api/inspiration',(req,res)=>res.json({season:seasonAt(),trends:inspiration.status()}));
  app.post('/api/inspiration/refresh',async(req,res)=>{auth.limit(`search:${req.user.workspace}`,10,3600000);await inspiration.refresh(true);res.json({season:seasonAt(),trends:inspiration.status()});});
- const reminderView=user=>({settings:reminders.settings(user.workspace),upcoming:upcomingEvents(config.reminderClock?.()||new Date(),14),history:reminders.list(user.workspace),emailConfigured:mail.read().configured});
+ const reminderView=user=>({settings:reminders.settings(user.workspace),upcoming:upcomingEvents(config.reminderClock?.()||new Date(),14),history:reminders.list(user.workspace),emailConfigured:mail.read().configured,previewDate:config.reminderPreviewDate||null});
  app.get('/api/reminders/settings',(req,res)=>res.json(reminderView(req.user)));
  app.put('/api/reminders/settings',(req,res)=>{if(req.user.email==='demo@local.invalid')throw new AppError('请先用邮箱登录后再开启提醒。',403);reminders.saveSettings(req.user.workspace,req.body);res.json(reminderView(req.user));});
  app.post('/api/reminders/check',async(req,res)=>{auth.limit(`reminder-check:${req.user.workspace}`,5,3600000);await reminders.tick(req.user.workspace);res.json(reminderView(req.user));});

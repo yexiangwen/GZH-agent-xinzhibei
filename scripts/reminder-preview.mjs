@@ -18,9 +18,10 @@ const mail = {
 const app = createApp({
   mode: 'live', secret: 'local-reminder-preview-secret-2026-10', origin: 'http://127.0.0.1:4186',
   uploadDir: path.join(dataDir, 'uploads'), mail, aiKey: 'preview-only', aiBase: 'https://example.invalid/v1', aiModel: 'preview-only',
-  reminderClock: () => new Date('2026-10-06T04:00:00Z'),
+  reminderClock: () => new Date('2026-09-24T04:00:00Z'),
+  reminderPreviewDate: '2026-09-24',
   articleGenerator: async (_model, { assets, prompt }) => ({
-    title: '寒露时节的内容草稿', digest: '本机预览生成的示例草稿，请人工核对。',
+    title: '中秋与国庆的内容草稿', digest: '本机预览生成的示例草稿，请人工核对。',
     coverAssetId: null, sections: [{ heading: '内容方向', text: `请结合实际活动资料完善本篇文章。\n${prompt.slice(0, 150)}`, imageId: null }],
     sources: assets.map(asset => asset.id), missingFacts: ['本机预览使用模拟模型，活动事实与图片需人工核对。'],
   }),
