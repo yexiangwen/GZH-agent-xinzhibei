@@ -16,6 +16,11 @@ test('email decision GET is read-only and POST records one choice for the signed
     const login = await fetch(`${base}/api/auth/verify`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'owner@example.com', code: sent[0].code }) });
     assert.equal(login.status, 200);
     const cookie = login.headers.get('set-cookie').split(';')[0];
+    assert.equal((await fetch(`${base}/api/reminders/test-email`, { method: 'POST' })).status, 401);
+    const testMail = await fetch(`${base}/api/reminders/test-email`, { method: 'POST', headers: { cookie } });
+    assert.equal(testMail.status, 200);
+    assert.equal((await testMail.json()).recipient, 'owner@example.com');
+    assert(sent.some(message => message.to === 'owner@example.com' && /邮件测试/.test(message.subject)));
     const settings = await fetch(`${base}/api/reminders/settings`, { method: 'PUT', headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true, categories: ['festival'] }) });
     assert.equal(settings.status, 200);
     await app.locals.reminders.tick();

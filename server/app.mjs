@@ -358,6 +358,12 @@ export function createApp(config,store){
  app.get('/api/reminders/settings',(req,res)=>res.json(reminderView(req.user)));
  app.put('/api/reminders/settings',(req,res)=>{if(req.user.email==='demo@local.invalid')throw new AppError('请先用邮箱登录后再开启提醒。',403);reminders.saveSettings(req.user.workspace,req.body);res.json(reminderView(req.user));});
  app.post('/api/reminders/check',async(req,res)=>{auth.limit(`reminder-check:${req.user.workspace}`,5,3600000);await reminders.tick(req.user.workspace);res.json(reminderView(req.user));});
+ app.post('/api/reminders/test-email',async(req,res)=>{
+  if(req.user.email==='demo@local.invalid')throw new AppError('请先用邮箱登录后再测试邮件。',403);
+  auth.limit(`reminder-test-email:${req.user.workspace}`,3,3600000);
+  await mail.sendMessage({to:req.user.email,subject:'内容工作台 · 节日提醒邮件测试',text:'这是一封节日选题提醒的真实投递测试邮件。收到它，说明当前服务器可以向你的登录邮箱发信。正式节日提醒会附带确认生成草稿或跳过的链接。'});
+  res.json({accepted:true,recipient:req.user.email});
+ });
  app.post('/api/reminders/:id/retry',(req,res)=>{auth.limit(`reminder-retry:${req.user.workspace}`,10,3600000);reminders.retry(req.user.workspace,req.params.id);res.json(reminderView(req.user));setImmediate(()=>reminders.runPending().catch(()=>{}));});
  app.use('/api',(req,res)=>res.status(404).json({error:'接口不存在。'}));
  const decisionPage=(heading,body,form='')=>`<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(heading)} · 内容工作台</title><style>body{font-family:system-ui,sans-serif;background:#f4f7f2;color:#25362c;margin:0;padding:24px}.card{max-width:560px;margin:10vh auto;background:white;padding:32px;border-radius:18px;box-shadow:0 12px 40px #19392514}h1{font-size:26px}p{line-height:1.8}button{background:#38694b;color:white;border:0;border-radius:9px;padding:12px 24px;font-size:16px;cursor:pointer}a{color:#38694b}</style><div class="card"><h1>${escapeHtml(heading)}</h1><p>${escapeHtml(body)}</p>${form}<p><a href="/">打开内容工作台</a></p></div></html>`;

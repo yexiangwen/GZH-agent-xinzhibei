@@ -20,6 +20,12 @@ export function ReminderSettings({ user }) {
     catch (error) { setMessage(error.message); }
     finally { setBusy(''); }
   }
+  async function sendTestEmail() {
+    setBusy('test-email'); setMessage('');
+    try { const result = await api('/reminders/test-email', { method: 'POST' }); setMessage(`邮件服务已接受发往 ${result.recipient} 的测试邮件；请检查收件箱和垃圾箱。`); }
+    catch (error) { setMessage(error.message); }
+    finally { setBusy(''); }
+  }
   async function retry(id) {
     setBusy(id); setMessage('');
     try { setData(await api(`/reminders/${encodeURIComponent(id)}/retry`, { method: 'POST' })); setMessage('已重新排队生成草稿。'); }
@@ -36,6 +42,7 @@ export function ReminderSettings({ user }) {
     <div className="reminder-categories"><label><input type="checkbox" checked={settings.categories.includes('festival')} disabled={!realAccount || Boolean(busy)} onChange={() => category('festival')}/> 节日</label><label><input type="checkbox" checked={settings.categories.includes('solarTerm')} disabled={!realAccount || Boolean(busy)} onChange={() => category('solarTerm')}/> 节气</label></div>
     {!data?.emailConfigured && <p className="helper">当前服务器的邮件服务尚未配置，提醒暂不可发送。</p>}
     <button className="secondary" type="button" disabled={!realAccount || !settings.enabled || !data?.emailConfigured || Boolean(busy)} onClick={check}>{busy === 'check' ? '正在检查…' : '立即检查近期提醒'}</button>
+    {!data?.previewDate && <button className="secondary" type="button" disabled={!realAccount || !data?.emailConfigured || Boolean(busy)} onClick={sendTestEmail}>{busy === 'test-email' ? '正在发送…' : '发送测试邮件到我的邮箱'}</button>}
     {message && <p className="helper" role="status">{message}</p>}
     {!!data?.upcoming?.length && <div className="reminder-list"><h3>近期日期</h3><ul>{data.upcoming.slice(0, 8).map(event => <li key={`${event.id}:${event.date}`}>{event.date} · {event.name}</li>)}</ul></div>}
     {!!data?.history?.length && <div className="reminder-list"><h3>提醒记录</h3><ul>{data.history.slice(0, 8).map(item => <li key={item.id}>{item.eventDate} · {item.eventName} · {data.previewDate && item.status === 'sent' ? '已写入模拟收件箱' : statusNames[item.status] || item.status}{item.error ? `（${item.error}）` : ''}{item.status === 'failed' && <button className="text-button" type="button" disabled={Boolean(busy)} onClick={() => retry(item.id)}>重试生成</button>}</li>)}</ul></div>}
