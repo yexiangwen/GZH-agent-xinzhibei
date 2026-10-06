@@ -51,3 +51,7 @@ For the current development stage, continue building and testing locally without
 ## Deployment decisions · 2026-10-03
 
 The developer subsequently provisioned Tencent Cloud Lighthouse in China Hong Kong, Ubuntu 24.04, IPv4 101.33.35.233. The shared app is deployed under /opt/gzh-agent-5bd2a1a with the gzh-agent systemd service and gzhstudio user. Caddy serves the temporary HTTPS hostname gzh.101-33-35-233.sslip.io and proxies to 127.0.0.1:4174. Public /api/mail-settings routes return 404. Use APP_MODE=live and TRUST_PROXY=loopback behind that same-server proxy; keep credentials on the server. Preserve the deployment and data when continuing local development. The local-only phase above is historical, not a restriction on this now-authorized shared deployment.
+
+## Seasonal reminders · 2026-10-06
+
+Let signed-in users opt in to festival and solar-term suggestions sent to their login mailbox through the existing SMTP service. The email decision link opens a read-only confirmation page; a one-time POST can approve or skip. Approval creates a local article draft from that workspace's relevant verified materials, with missing facts flagged for review. Do not automatically sync or publish it to WeChat from an email action. Keep reminder state and settings in SQLite, prevent duplicate sends, and resume queued drafts after restart.

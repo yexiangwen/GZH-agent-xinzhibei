@@ -124,6 +124,13 @@ export function App(){
  }
  useEffect(()=>{const onPopState=()=>{setView(isMaterialPath()?'materials':'create');setMenu(false);setReader(false);};window.addEventListener('popstate',onPopState);return()=>window.removeEventListener('popstate',onPopState);},[]);
  useEffect(()=>{if(boot&&view==='materials'&&!boot.user)setLogin(true);},[boot,view]);
+ useEffect(()=>{
+  const match=window.location.pathname.match(/^\/drafts\/([0-9a-f-]{36})$/i);
+  if(!match||!boot)return;
+  if(!boot.user){setLogin(true);return;}
+  const draft=drafts.find(item=>item.id===match[1]);
+  if(draft)openDraft(draft);
+ },[boot?.user?.workspace,drafts]);
  useEffect(()=>{if(boot?.user)refreshLocalLibraryStatus(boot.user.workspace);},[boot?.user?.workspace]);
  useEffect(()=>{if(boot?.user)syncLocalMaterials();},[boot?.user?.workspace]);
  useEffect(()=>{

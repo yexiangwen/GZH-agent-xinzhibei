@@ -1,0 +1,42 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api.js';
+
+const statusNames = { sent: '已发送', queued: '等待生成', generating: '生成中', completed: '草稿已生成', failed: '生成失败', skipped: '已跳过', 'delivery-uncertain': '邮件结果待核实', sending: '发送中' };
+
+export function ReminderSettings({ user }) {
+  const [data, setData] = useState(null), [busy, setBusy] = useState(''), [message, setMessage] = useState('');
+  useEffect(() => { api('/reminders/settings').then(setData).catch(error => setMessage(error.message)); }, [user?.workspace]);
+  const settings = data?.settings || { enabled: false, categories: ['festival', 'solarTerm'] };
+  const realAccount = Boolean(user && user.email !== 'demo@local.invalid');
+  async function save(next) {
+    setBusy('save'); setMessage('');
+    try { setData(await api('/reminders/settings', { method: 'PUT', body: next })); setMessage('提醒设置已保存。'); }
+    catch (error) { setMessage(error.message); }
+    finally { setBusy(''); }
+  }
+  async function check() {
+    setBusy('check'); setMessage('');
+    try { setData(await api('/reminders/check', { method: 'POST' })); setMessage('已检查近期节日；符合条件的提醒会发到你的登录邮箱。'); }
+    catch (error) { setMessage(error.message); }
+    finally { setBusy(''); }
+  }
+  async function retry(id) {
+    setBusy(id); setMessage('');
+    try { setData(await api(`/reminders/${encodeURIComponent(id)}/retry`, { method: 'POST' })); setMessage('已重新排队生成草稿。'); }
+    catch (error) { setMessage(error.message); }
+    finally { setBusy(''); }
+  }
+  function category(name) { const categories = settings.categories.includes(name) ? settings.categories.filter(item => item !== name) : [...settings.categories, name]; save({ ...settings, categories }); }
+  return <section className="model-settings reminder-settings">
+    <h2>节日与节气选题提醒</h2>
+    <p className="helper">提前约 7 天发送到登录邮箱。邮件中的链接需要再次确认；同意后只生成待审核草稿，不会自动群发。</p>
+    {!realAccount && <p className="helper">请先用真实邮箱登录，才能收到提醒。</p>}
+    <label className="reminder-option"><input type="checkbox" checked={settings.enabled} disabled={!realAccount || !data?.emailConfigured || Boolean(busy)} onChange={event => save({ ...settings, enabled: event.target.checked })}/> 开启邮件提醒</label>
+    <div className="reminder-categories"><label><input type="checkbox" checked={settings.categories.includes('festival')} disabled={!realAccount || Boolean(busy)} onChange={() => category('festival')}/> 节日</label><label><input type="checkbox" checked={settings.categories.includes('solarTerm')} disabled={!realAccount || Boolean(busy)} onChange={() => category('solarTerm')}/> 节气</label></div>
+    {!data?.emailConfigured && <p className="helper">当前服务器的邮件服务尚未配置，提醒暂不可发送。</p>}
+    <button className="secondary" type="button" disabled={!realAccount || !settings.enabled || !data?.emailConfigured || Boolean(busy)} onClick={check}>{busy === 'check' ? '正在检查…' : '立即检查近期提醒'}</button>
+    {message && <p className="helper" role="status">{message}</p>}
+    {!!data?.upcoming?.length && <div className="reminder-list"><h3>近期日期</h3><ul>{data.upcoming.slice(0, 8).map(event => <li key={`${event.id}:${event.date}`}>{event.date} · {event.name}</li>)}</ul></div>}
+    {!!data?.history?.length && <div className="reminder-list"><h3>提醒记录</h3><ul>{data.history.slice(0, 8).map(item => <li key={item.id}>{item.eventDate} · {item.eventName} · {statusNames[item.status] || item.status}{item.error ? `（${item.error}）` : ''}{item.status === 'failed' && <button className="text-button" type="button" disabled={Boolean(busy)} onClick={() => retry(item.id)}>重试生成</button>}</li>)}</ul></div>}
+  </section>;
+}

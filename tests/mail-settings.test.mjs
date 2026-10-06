@@ -13,6 +13,7 @@ test('SMTP credentials are encrypted, retained on blank edit and applied immedia
  assert.equal(JSON.stringify(mail.read()).includes('private-secret'),false);
  await mail.test();assert.equal(mail.read().tested,true);assert.equal(options.host,'192.0.2.1');assert.equal(options.tls.servername,'smtp.example.com');
  await mail.send('reader@example.com','123456');assert.equal(delivery.to,'reader@example.com');assert.equal(options.secure,true);
+ await mail.sendMessage({to:'reader@example.com',subject:'节日提醒',text:'请核对草稿。'});assert.equal(delivery.subject,'节日提醒');assert.equal(delivery.text,'请核对草稿。');
  mail.save({...mail.read(),password:''});await mail.send('reader@example.com','234567');assert.equal(options.auth.pass,'private-secret');assert.equal(mail.read().tested,false);
  assert.throws(()=>mail.save({...mail.read(),port:0}),/端口/);
  store.close();

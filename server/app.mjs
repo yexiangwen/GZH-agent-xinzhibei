@@ -1,6 +1,8 @@
 import express from 'express';
 import multer from 'multer';
 import { createMailSettings } from './mail-settings.mjs';
+import { createReminders } from './reminders.mjs';
+import { upcomingEvents } from './reminderCalendar.mjs';
 import { randomUUID,createHash } from 'node:crypto';
 import path from 'node:path';
 import { AppError,inspectArticle,renderArticle,escapeHtml,parseArticle } from './domain.mjs';
@@ -62,7 +64,7 @@ export function createApp(config,store){
  const classifier=createMaterialClassificationQueue(config,materialStore,storage,store,workspace=>modelSettings.resolve(workspace));
  app.locals.classifier=classifier;
  const cookieName='studio_session',secure=config.origin?.startsWith('https:');
- const mail=createMailSettings(store,config);
+ const mail=config.mail||createMailSettings(store,config);
  const auth=createAuth(store,config,(email,code)=>mail.send(email,code));
  const wechat=createWechat({...config,storage},store,materialStore),inspiration=createInspiration(config,store),generating=new Set();
  app.locals.inspiration=inspiration;
@@ -76,6 +78,7 @@ export function createApp(config,store){
   next();
  });
  app.use(express.json({limit:'1mb'}));
+ app.use(express.urlencoded({extended:false,limit:'8kb'}));
  app.use('/api',(req,res,next)=>{
   const token=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.slice(cookieName.length+1);
   req.token=token;req.user=auth.resolve(token);next();
@@ -298,6 +301,34 @@ export function createApp(config,store){
   if(!wechat.ready(user))throw new AppError('当前工作空间尚未连接公众号，请在设置中查看接入要求。',503,'not_configured');
   const draft=store.get('draft',id,user.workspace);return syncDraft(store,user.workspace,id,onSend=>wechat.publish(user,draft,onSend));
  };
+ const draftFromReminder=async reminder=>{
+  const {workspace,eventName,eventDate,angle,draftId}=reminder;
+  const existing=store.get('draft',draftId,workspace);
+  if(existing)return {draftId,status:existing.status,note:'草稿已保存，请打开草稿记录核对。'};
+  if(generating.has(workspace))throw new AppError('当前工作空间正在生成另一篇文章，请稍后重试。',409);
+  const snapshot=modelSettings.resolve(workspace);
+  if(!modelReady(snapshot))throw new AppError('文章生成模型尚未配置，请先在工作空间设置中连接模型。',503);
+  const prompt=`请为 ${eventDate} 的${eventName}准备一篇公众号草稿。建议方向：${angle}。只使用所选素材里明确记载的活动事实；若缺少时间、地点、人物或成果，请在 missingFacts 列出，不要编造已经发生的活动。请使用适合发布前审核的语气。`;
+  const all=await materialStore.list(workspace);
+  const relevant=all.filter(asset=>{
+   if(asset.kind==='image'&&asset.classification?.status!=='confirmed')return false;
+   if(asset.kind==='document'&&asset.status!=='ready')return false;
+   const words=[asset.name,asset.description,asset.text,...(asset.classification?.topicPath||[])].filter(Boolean).join(' ');
+   return words.includes(eventName)||eventName.includes('节')&&words.includes(eventName.replace('节',''));
+  }).sort((a,b)=>recommendationScore(b,prompt,[])-recommendationScore(a,prompt,[])).slice(0,20);
+  const hasFacts=relevant.some(asset=>asset.kind==='document'&&asset.text?.trim());
+  generating.add(workspace);
+  try{
+   const generated=await (config.articleGenerator||generateArticle)(snapshot,{prompt,assets:relevant,previous:null,season:seasonAt(),trends:[]});
+   const missingFacts=[...(generated.missingFacts||[])];
+   if(!hasFacts)missingFacts.push(`缺少已核实的${eventName}活动资料，请补充真实时间、地点和内容。`);
+   const article={...generated,missingFacts:[...new Set(missingFacts)].slice(0,30)};
+   store.put('draft',draftId,workspace,{...article,id:draftId,prompt,demo:false,status:'local',risks:inspectArticle(article),sourceSnapshots:relevant.map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||''})),createdAt:new Date().toISOString(),parentId:null});
+   return {draftId,status:'local',note:'草稿已保存在工作空间，请核对事实和图片后再决定是否同步公众号。'};
+  }finally{generating.delete(workspace);}
+ };
+ const reminders=createReminders({store,mail,origin:config.origin,clock:config.reminderClock,generate:draftFromReminder});
+ app.locals.reminders=reminders;
  app.post('/api/drafts/:id/sync',async(req,res)=>res.json(await sync(req.user,req.params.id)));
  app.post('/api/generate',async(req,res)=>{
   const {workspace}=req.user,prompt=String(req.body.prompt||'').trim(),demo=req.body.demo===true;
@@ -322,7 +353,34 @@ export function createApp(config,store){
  });
  app.get('/api/inspiration',(req,res)=>res.json({season:seasonAt(),trends:inspiration.status()}));
  app.post('/api/inspiration/refresh',async(req,res)=>{auth.limit(`search:${req.user.workspace}`,10,3600000);await inspiration.refresh(true);res.json({season:seasonAt(),trends:inspiration.status()});});
+ const reminderView=user=>({settings:reminders.settings(user.workspace),upcoming:upcomingEvents(config.reminderClock?.()||new Date(),14),history:reminders.list(user.workspace),emailConfigured:mail.read().configured});
+ app.get('/api/reminders/settings',(req,res)=>res.json(reminderView(req.user)));
+ app.put('/api/reminders/settings',(req,res)=>{if(req.user.email==='demo@local.invalid')throw new AppError('请先用邮箱登录后再开启提醒。',403);reminders.saveSettings(req.user.workspace,req.body);res.json(reminderView(req.user));});
+ app.post('/api/reminders/check',async(req,res)=>{auth.limit(`reminder-check:${req.user.workspace}`,5,3600000);await reminders.tick(req.user.workspace);res.json(reminderView(req.user));});
+ app.post('/api/reminders/:id/retry',(req,res)=>{auth.limit(`reminder-retry:${req.user.workspace}`,10,3600000);reminders.retry(req.user.workspace,req.params.id);res.json(reminderView(req.user));setImmediate(()=>reminders.runPending().catch(()=>{}));});
  app.use('/api',(req,res)=>res.status(404).json({error:'接口不存在。'}));
+ const decisionPage=(heading,body,form='')=>`<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(heading)} · 内容工作台</title><style>body{font-family:system-ui,sans-serif;background:#f4f7f2;color:#25362c;margin:0;padding:24px}.card{max-width:560px;margin:10vh auto;background:white;padding:32px;border-radius:18px;box-shadow:0 12px 40px #19392514}h1{font-size:26px}p{line-height:1.8}button{background:#38694b;color:white;border:0;border-radius:9px;padding:12px 24px;font-size:16px;cursor:pointer}a{color:#38694b}</style><div class="card"><h1>${escapeHtml(heading)}</h1><p>${escapeHtml(body)}</p>${form}<p><a href="/">打开内容工作台</a></p></div></html>`;
+ const decisionHeaders=res=>res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"});
+ app.get('/reminders/decision',(req,res)=>{
+  decisionHeaders(res);
+  try{
+   const item=reminders.lookup(req.query.token),choice=req.query.action==='skip'?'skip':'approve';
+   const heading=`${item.eventName} · ${choice==='approve'?'生成草稿':'跳过提醒'}`;
+   if(item.expired)return res.status(410).type('html').send(decisionPage(heading,'链接已过期，不会执行任何操作。'));
+   if(item.status!=='sent')return res.type('html').send(decisionPage(heading,'这个提醒已经处理，无需重复操作。'));
+   const form=`<form method="post" action="/reminders/decision"><input type="hidden" name="token" value="${escapeHtml(req.query.token)}"><input type="hidden" name="action" value="${choice}"><button type="submit">${choice==='approve'?'确认生成草稿':'确认跳过'}</button></form>`;
+   res.type('html').send(decisionPage(heading,`日期：${item.eventDate}。建议方向：${item.angle}。点击确认后才会记录选择；生成的文章会留在工作空间供审核。`,form));
+  }catch(error){res.status(error.status||404).type('html').send(decisionPage('提醒链接无效',error.message||'请重新打开邮件中的链接。'));}
+ });
+ app.post('/reminders/decision',(req,res)=>{
+  decisionHeaders(res);
+  if(req.headers.origin&&req.headers.origin!==config.origin)return res.status(403).type('html').send(decisionPage('操作未完成','请从提醒邮件重新打开页面后确认。'));
+  try{
+   const choice=String(req.body.action||''),item=reminders.respond(req.body.token,choice);
+   res.type('html').send(decisionPage(choice==='approve'?'已同意生成草稿':'已跳过本次提醒',choice==='approve'?`${item.eventName}草稿正在后台生成。完成后会发邮件通知，你也可以到草稿记录查看。`:'这次不会生成草稿。'));
+   if(choice==='approve')setImmediate(()=>reminders.runPending().catch(()=>{}));
+  }catch(error){res.status(error.status||400).type('html').send(decisionPage('操作未完成',error.message||'请稍后重试。'));}
+ });
  if(config.clientDir){app.use(express.static(config.clientDir));app.get('/{*path}',(req,res)=>res.sendFile(path.join(config.clientDir,'index.html')));}
  app.use((err,req,res,next)=>{
   if(res.headersSent)return next(err);

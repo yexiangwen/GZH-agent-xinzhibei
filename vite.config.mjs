@@ -18,7 +18,7 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 4173,
     strictPort: true,
-    proxy: { "/api": cloud?.proxy || { target: apiTarget, changeOrigin: true, secure: true } },
+    proxy: { "/api": cloud?.proxy || { target: apiTarget, changeOrigin: true, secure: true }, "/reminders": { target: apiTarget, changeOrigin: true, secure: true } },
     watch: { ignored: ["**/.data/**", "**/.browser-profile/**", "**/artifacts/**"] },
     fs: { deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/.data/**", "**/.browser-profile/**"] },
     allowedHosts: ["terminal.local"],
