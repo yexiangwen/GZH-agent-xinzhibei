@@ -16,7 +16,7 @@ export function ReminderSettings({ user }) {
   }
   async function check() {
     setBusy('check'); setMessage('');
-    try { setData(await api('/reminders/check', { method: 'POST' })); setMessage('已检查近期节日；符合条件的提醒会发到你的登录邮箱。'); }
+    try { const result = await api('/reminders/check', { method: 'POST' }); setData(result); setMessage(result.previewDate ? '已检查近期节日；提醒只会进入本机模拟收件箱，不会发送到真实邮箱。' : '已检查近期节日；符合条件的提醒会发到你的登录邮箱。'); }
     catch (error) { setMessage(error.message); }
     finally { setBusy(''); }
   }
@@ -29,8 +29,8 @@ export function ReminderSettings({ user }) {
   function category(name) { const categories = settings.categories.includes(name) ? settings.categories.filter(item => item !== name) : [...settings.categories, name]; save({ ...settings, categories }); }
   return <section className="model-settings reminder-settings">
     <h2>节日选题提醒</h2>
-    {data?.previewDate && <p className="helper">本机演示把日期设为 {data.previewDate}，方便体验中秋和国庆合并提醒；邮件和文章由模拟服务生成。</p>}
-    <p className="helper">相近节日会合成一个选题，例如“中秋节 × 国庆节”。提前约 7 天发到登录邮箱；节气可选。同意后生成待审核草稿。</p>
+    {data?.previewDate && <p className="notice" role="status">这是本机模拟预览，日期设为 {data.previewDate}。不会向真实邮箱发送邮件。<a href="http://127.0.0.1:4187/__preview/mailbox" target="_blank" rel="noreferrer">打开模拟收件箱</a></p>}
+    <p className="helper">相近节日会合成一个选题，例如“中秋节 × 国庆节”。{data?.previewDate ? '提醒写入模拟收件箱；' : '提前约 7 天发到登录邮箱；'}节气可选。同意后生成待审核草稿。</p>
     {!realAccount && <p className="helper">请先用真实邮箱登录，才能收到提醒。</p>}
     <label className="reminder-option"><input type="checkbox" checked={settings.enabled} disabled={!realAccount || !data?.emailConfigured || Boolean(busy)} onChange={event => save({ ...settings, enabled: event.target.checked })}/> 开启邮件提醒</label>
     <div className="reminder-categories"><label><input type="checkbox" checked={settings.categories.includes('festival')} disabled={!realAccount || Boolean(busy)} onChange={() => category('festival')}/> 节日</label><label><input type="checkbox" checked={settings.categories.includes('solarTerm')} disabled={!realAccount || Boolean(busy)} onChange={() => category('solarTerm')}/> 节气</label></div>
@@ -38,6 +38,6 @@ export function ReminderSettings({ user }) {
     <button className="secondary" type="button" disabled={!realAccount || !settings.enabled || !data?.emailConfigured || Boolean(busy)} onClick={check}>{busy === 'check' ? '正在检查…' : '立即检查近期提醒'}</button>
     {message && <p className="helper" role="status">{message}</p>}
     {!!data?.upcoming?.length && <div className="reminder-list"><h3>近期日期</h3><ul>{data.upcoming.slice(0, 8).map(event => <li key={`${event.id}:${event.date}`}>{event.date} · {event.name}</li>)}</ul></div>}
-    {!!data?.history?.length && <div className="reminder-list"><h3>提醒记录</h3><ul>{data.history.slice(0, 8).map(item => <li key={item.id}>{item.eventDate} · {item.eventName} · {statusNames[item.status] || item.status}{item.error ? `（${item.error}）` : ''}{item.status === 'failed' && <button className="text-button" type="button" disabled={Boolean(busy)} onClick={() => retry(item.id)}>重试生成</button>}</li>)}</ul></div>}
+    {!!data?.history?.length && <div className="reminder-list"><h3>提醒记录</h3><ul>{data.history.slice(0, 8).map(item => <li key={item.id}>{item.eventDate} · {item.eventName} · {data.previewDate && item.status === 'sent' ? '已写入模拟收件箱' : statusNames[item.status] || item.status}{item.error ? `（${item.error}）` : ''}{item.status === 'failed' && <button className="text-button" type="button" disabled={Boolean(busy)} onClick={() => retry(item.id)}>重试生成</button>}</li>)}</ul></div>}
   </section>;
 }
