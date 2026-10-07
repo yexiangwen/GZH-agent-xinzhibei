@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AppError } from './domain.mjs';
 import { chinaDate, upcomingEvents } from './reminderCalendar.mjs';
+import { renderReminderEmail } from './reminderEmail.mjs';
 
 const allowedCategories = new Set(['festival', 'solarTerm']);
 const hash = token => createHash('sha256').update(String(token)).digest('hex');
@@ -79,7 +80,7 @@ export function createReminders({ store, mail, origin, generate, clock = () => n
         const approve = `${origin}/reminders/decision?token=${encodeURIComponent(token)}&action=approve`;
         const skip = `${origin}/reminders/decision?token=${encodeURIComponent(token)}&action=skip`;
         try {
-          await mail.sendMessage({ to: user.email, subject: `内容工作台 · ${event.name}选题提醒`, text: `${event.name}将在 ${event.date} 到来。\n建议方向：${event.angle}\n\n生成一篇待审核草稿：${approve}\n本次跳过：${skip}\n\n打开链接后仍需点击确认，不会自动发布公众号。` });
+          await mail.sendMessage({ to: user.email, subject: `内容工作台 · ${event.name}选题提醒`, ...renderReminderEmail(event, approve, skip) });
           update(id, { status: 'sent' });
         } catch (error) {
           update(id, { status: 'delivery-uncertain', error: '邮件发送结果未确认，请在邮箱核实，系统不会自动重发。' });
