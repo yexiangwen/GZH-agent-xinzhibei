@@ -1,6 +1,6 @@
 // Index current topics only: superseded AI labels must not undo manual edits.
 export const normalizeSearch=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
-const aliases=[['青志协','青年志愿者协会','志愿者','志愿服务'],['红会','红十字会'],['水杯','保温杯','杯子'],['合照','合影'],['公益','志愿服务','志愿者'],['开幕','开场'],['签到','报到']];
+const aliases=[['青志协','青年志愿者协会','志愿者','志愿服务'],['红会','红十字会'],['水杯','保温杯','杯子'],['合照','合影'],['公益','志愿服务','志愿者'],['开幕','开场'],['签到','报到'],['125','十二五','12月5日','十二月五日']];
 const segmenter=new Intl.Segmenter('zh',{granularity:'word'});
 const stop=new Set(['的','了','和','与','及','在','我','想','找','查找','搜索','一下','有关','相关','图片','照片','素材','文档','一张','一些']);
 export function searchIntent(query){
@@ -8,7 +8,8 @@ export function searchIntent(query){
  const match=value.match(/((?:19|20)\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})(?:日)?/);
  const date=match?`${match[1]}-${match[2].padStart(2,'0')}-${match[3].padStart(2,'0')}`:null;
  const year=date?null:value.match(/(?:^|[^\d])((?:19|20)\d{2})(?!\d)/)?.[1]||null;
- const words=value.replace(match?.[0]||/(?:19|20)\d{2}年?/g,' ');
+ const words=value.replace(match?.[0]||/(?:19|20)\d{2}年?/g,' ')
+  .replace(/(?<!\d)(?:12[·./-]0?5|12月0?5日|十二月五日|十二五|125)(?!\d)/g,' 125 ');
  const terms=[...new Set(words.split(/[\s\p{P}\p{S}]+/u).flatMap(part=>part.length<=8?[part]:[...segmenter.segment(part)].filter(x=>x.isWordLike).map(x=>x.segment)).filter(x=>!stop.has(x)).map(normalizeSearch).filter(Boolean))];
  return {date,year,terms,empty:!value.trim()};
 }
@@ -22,7 +23,9 @@ function editDistanceOne(a,b){
 function matchStrength(term,text){
  if(text.includes(term))return 1;
  if(aliases.some(group=>group.includes(term)&&group.some(other=>text.includes(other))))return 0.8;
- if(term.length<3||term.length>18)return 0;
+ // Numeric identifiers and date shorthand must not get typo expansion:
+ // otherwise "125" can accidentally match a "2025" filename.
+ if(term.length<3||term.length>18||/^\d+$/.test(term))return 0;
  text=text.slice(0,6000);
  for(let size=term.length-1;size<=term.length+1;size++)for(let i=0;i+size<=text.length;i++)if(editDistanceOne(term,text.slice(i,i+size)))return 0.45;
  return 0;

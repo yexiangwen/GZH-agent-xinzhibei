@@ -23,3 +23,9 @@ test('search dates use image time exclusively and preserve all-token intent',()=
  assert.deepEqual(searchMaterials('志愿者 特写',materials),[]);
  assert.deepEqual(searchMaterials('',materials),materials);
 });
+
+test('event date shorthand finds Chinese topic names without fuzzy matching unrelated filename years',()=>{
+ const photos=[{id:'event',kind:'image',classification:{topicPath:['十二五国际志愿者日']}},{id:'year-file',kind:'image',name:'IMG_20251201.jpg',classification:{topicPath:['年会']}},{id:'training',kind:'image',classification:{topicPath:['志愿者培训']}}];
+ for(const query of ['125','１２５','12.5','12·5','12月5日','十二月五日','十二五','125志愿者','12.5 志愿者'])assert.deepEqual(searchMaterials(query,photos).map(a=>a.id),['event'],query);
+ assert.deepEqual(searchMaterials('2025-12-05',photos),[],'event topic dates are not verified image time');
+});
