@@ -45,7 +45,7 @@ export function createWechat(config,store,materialStore={get:(id,workspace)=>sto
       if(!ready(user))throw new AppError('当前工作空间尚未连接公众号。请完成服务端公众号配置和登录。',503,'not_configured');
       const accessToken=await access();
       const upload=async(id,cover)=>{
-        const asset=await materialStore.get(id,user.workspace);
+        const asset=await materialStore.get(id,draft.materialWorkspace||user.workspace);
         if(!asset||asset.kind!=='image')throw new AppError('文章图片已不存在，请重新选择素材。',422);
         const bytes=await config.storage.read(asset.filename);
         const form=new FormData();form.append('media',new Blob([bytes],{type:'image/jpeg'}),'image.jpg');

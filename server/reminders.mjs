@@ -78,9 +78,8 @@ export function createReminders({ store, mail, origin, generate, clock = () => n
           .run(id, user.workspace, user.email, event.id, event.date, event.name, event.category, event.angle, 'sending', hash(token), expires, now().toISOString());
         if(!claim.changes)continue;
         const approve = `${origin}/reminders/decision?token=${encodeURIComponent(token)}&action=approve`;
-        const skip = `${origin}/reminders/decision?token=${encodeURIComponent(token)}&action=skip`;
         try {
-          await mail.sendMessage({ to: user.email, subject: `内容工作台 · ${event.name}选题提醒`, ...renderReminderEmail(event, approve, skip) });
+          await mail.sendMessage({ to: user.email, subject: `内容工作台 · ${event.name}选题提醒`, ...renderReminderEmail(event, approve) });
           update(id, { status: 'sent' });
         } catch (error) {
           update(id, { status: 'delivery-uncertain', error: '邮件发送结果未确认，请在邮箱核实，系统不会自动重发。' });

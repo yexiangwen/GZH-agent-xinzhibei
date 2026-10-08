@@ -7,6 +7,7 @@ import { randomUUID,createHash } from 'node:crypto';
 import path from 'node:path';
 import { AppError,inspectArticle,renderArticle,escapeHtml,parseArticle } from './domain.mjs';
 import { createAuth } from './auth.mjs';
+import { createMaterialLibraries } from './materialLibraries.mjs';
 import { ingestMaterial,describeImage } from './materials.mjs';
 import { createMaterialClassificationQueue,waitingClassification } from './materialClassificationQueue.mjs';
 import { topicFromRelativePath,applyFolderTopic } from './folderTopics.mjs';
@@ -60,8 +61,10 @@ export function createApp(config,store){
  const storage=config.storage||createLocalMaterialStorage(config.uploadDir);
  const materialStore=config.materialStore||createSqliteMaterialRepository(store);
  const modelSettings=createModelSettings(store,config);
- const visionAvailable=workspace=>{try{return visionReady(modelSettings.resolve(workspace));}catch{return false;}};
- const classifier=createMaterialClassificationQueue(config,materialStore,storage,store,workspace=>modelSettings.resolve(workspace));
+ const libraries=createMaterialLibraries(store);
+ const materialModel=libraryId=>modelSettings.resolve(libraries.ownerWorkspace(libraryId));
+ const visionAvailable=libraryId=>{try{return visionReady(materialModel(libraryId));}catch{return false;}};
+ const classifier=createMaterialClassificationQueue(config,materialStore,storage,store,materialModel);
  app.locals.classifier=classifier;
  const cookieName='studio_session',secure=config.origin?.startsWith('https:');
  const mail=config.mail||createMailSettings(store,config);
@@ -81,14 +84,16 @@ export function createApp(config,store){
  app.use(express.urlencoded({extended:false,limit:'8kb'}));
  app.use('/api',(req,res,next)=>{
   const token=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.slice(cookieName.length+1);
-  req.token=token;req.user=auth.resolve(token);next();
+  req.token=token;req.user=auth.resolve(token);
+  if(req.user)req.user.materialWorkspace=libraries.active(req.user);
+  next();
  });
  const setSession=(res,s)=>res.cookie(cookieName,s.token,{httpOnly:true,sameSite:'strict',secure,maxAge:7*86400000,path:'/'});
  const status=user=>{
   let model={},modelError=null;if(user){try{model=modelSettings.resolve(user.workspace);}catch(e){modelError=e.message;}}
-  return {mode:config.mode,origin:config.origin,ai:modelReady(model),vision:visionReady(model),provider:model.provider||null,modelError,email:mail.read().configured,wechat:wechat.ready(user),search:Boolean(config.tavilyKey),accountName:config.wechatName||'品牌公众号',model:model.aiModel||null};
+  return {mode:config.mode,origin:config.origin,ai:modelReady(model),vision:user?visionAvailable(user.materialWorkspace):false,provider:model.provider||null,modelError,email:mail.read().configured,wechat:wechat.ready(user),search:Boolean(config.tavilyKey),accountName:config.wechatName||'品牌公众号',model:model.aiModel||null};
  };
- app.get('/api/bootstrap',(req,res)=>res.json({user:req.user,services:status(req.user),sampleArticle,sampleMaterials,season:seasonAt()}));
+ app.get('/api/bootstrap',(req,res)=>res.json({user:req.user,libraries:req.user?libraries.list(req.user):null,services:status(req.user),sampleArticle,sampleMaterials,season:seasonAt()}));
  app.post('/api/auth/demo',(req,res)=>{auth.limit(`demo:${req.ip}`,30,600000);const s=auth.demo();setSession(res,s);res.json({email:s.email,workspace:s.workspace});});
  app.post('/api/auth/code',async(req,res)=>{if(!mail.read().configured)throw new AppError('邮件服务尚未配置，请先配置 SMTP。',503);res.json(await auth.send(req.body.email,req.ip));});
  app.post('/api/auth/verify',(req,res)=>{auth.limit(`verify-ip:${req.ip}`,60,600000);const s=auth.verify(req.body.email,req.body.code);setSession(res,s);res.json({email:s.email,workspace:s.workspace});});
@@ -98,11 +103,16 @@ export function createApp(config,store){
  app.put('/api/mail-settings',localAdmin,(req,res)=>{auth.limit(`mail-save:${req.ip}`,30,600000);res.json(mail.save(req.body));});
  app.post('/api/mail-settings/test',localAdmin,async(req,res)=>{auth.limit(`mail-test:${req.ip}`,5,600000);res.json(await mail.test());});
  app.use('/api',(req,res,next)=>{if(!req.user)return res.status(401).json({error:'请先登录。'});next();});
+ app.get('/api/material-libraries',(req,res)=>res.json(libraries.list(req.user)));
+ app.post('/api/material-libraries',(req,res)=>res.status(201).json(libraries.create(req.user,req.body.name)));
+ app.post('/api/material-libraries/join',(req,res)=>{auth.limit(`library-join:${req.user.email}`,10,3600000);res.json(libraries.join(req.user,req.body.code));});
+ app.post('/api/material-libraries/:id/activate',(req,res)=>res.json(libraries.choose(req.user,req.params.id)));
+ app.post('/api/material-libraries/:id/invites',(req,res)=>{auth.limit(`library-invite:${req.user.email}`,20,3600000);res.status(201).json(libraries.invite(req.user,req.params.id));});
  mountModelSettingsRoutes(app,modelSettings,auth);
  app.get('/api/services',(req,res)=>res.json(status(req.user)));
- app.get('/api/materials',async(req,res)=>res.json((await materialStore.list(req.user.workspace)).map(x=>({...x,url:x.kind==='image'?`/api/materials/${x.id}/file`:undefined}))));
+ app.get('/api/materials',async(req,res)=>res.json((await materialStore.list(req.user.materialWorkspace)).map(x=>({...x,url:x.kind==='image'?`/api/materials/${x.id}/file`:undefined}))));
  app.get('/api/material-topics',async(req,res)=>{
-  const workspace=req.user.workspace,groups=new Map();
+  const workspace=req.user.materialWorkspace,groups=new Map();
   for(const asset of (await materialStore.list(workspace)).filter(a=>a.kind==='image'||a.kind==='document')){
     const topicPath=normalizeTopicPath(imageClassification(asset).topicPath);if(!topicPath.length)continue;
     const key=topicKey(topicPath);let group=groups.get(key);
@@ -114,7 +124,10 @@ export function createApp(config,store){
  });
  const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1,fields:3}});
  const materialsFor=workspace=>materialStore.list(workspace);
- const isReferenced=(asset,workspace)=>store.list('draft',workspace).some(d=>[d.coverAssetId,...(d.sources||[]),...(d.sections||[]).map(s=>s.imageId)].includes(asset.id));
+ const isReferenced=(asset,libraryId)=>store.db.prepare("SELECT workspace,data FROM records WHERE kind='draft'").all().some(row=>{
+  const d=JSON.parse(row.data);
+  return (d.materialWorkspace||row.workspace)===libraryId&&[d.coverAssetId,...(d.sources||[]),...(d.sections||[]).map(s=>s.imageId)].includes(asset.id);
+ });
  const assertCapacity=(assets,incomingSize,excludeId=null)=>{
   const remaining=assets.filter(asset=>asset.id!==excludeId);
   if(remaining.length>=200||remaining.reduce((sum,asset)=>sum+asset.size,0)+incomingSize>500*1024*1024)throw new AppError('当前工作空间素材容量已满，请删除不再使用的素材。',413);
@@ -126,11 +139,11 @@ export function createApp(config,store){
  const processUploadedMaterial=async(req,sourceKey=null)=>{
   normalizeUploadedFile(req.file);
   const folderTopic=topicFromRelativePath(req.body.relativePath,req.file.originalname);
-  const materialStorage=storage.forWorkspace?.(req.user.workspace)||storage;
+  const materialStorage=storage.forWorkspace?.(req.user.materialWorkspace)||storage;
   const asset=await ingestMaterial(req.file,materialStorage,String(req.body.description||''));
   if(sourceKey)asset.sourceKey=sourceKey;
   if(asset.kind==='image'){
-   asset.classification=applyFolderTopic(waitingClassification(visionAvailable(req.user.workspace)),folderTopic);
+   asset.classification=applyFolderTopic(waitingClassification(visionAvailable(req.user.materialWorkspace)),folderTopic);
   }else if(asset.kind==='document'&&folderTopic.length){
    asset.classification={status:'confirmed',topicPath:folderTopic,folderTopicPath:folderTopic,topicSource:'folder',tags:[],reviewReason:'已按文件夹名整理文档专题。'};
   }
@@ -143,22 +156,22 @@ export function createApp(config,store){
  const publicAsset=asset=>({...asset,url:asset.kind==='image'?`/api/materials/${asset.id}/file`:undefined});
  app.post('/api/materials',upload.single('file'),async(req,res)=>{
   if(!req.file)throw new AppError('请选择素材文件。');
-  auth.limit(`upload:${req.user.workspace}`,220,3600000);
-  assertCapacity(await materialsFor(req.user.workspace),req.file.size);
+  auth.limit(`upload:${req.user.materialWorkspace}`,220,3600000);
+  assertCapacity(await materialsFor(req.user.materialWorkspace),req.file.size);
   const asset=await processUploadedMaterial(req);
-  await persistMaterial(asset,req.user.workspace);
+  await persistMaterial(asset,req.user.materialWorkspace);
   res.status(201).json(publicAsset(asset));
-  classifier.enqueue(req.user.workspace,asset.id);
+  classifier.enqueue(req.user.materialWorkspace,asset.id);
  });
  app.post('/api/materials/local-sync',upload.single('file'),async(req,res)=>{
   if(!req.file)throw new AppError('请选择本地图片。');
-  if(String(req.body.workspaceId||'')!==req.user.workspace)throw new AppError('工作空间已切换，请重新扫描本地素材库。',409,'workspace_changed');
+  if(String(req.body.workspaceId||'')!==req.user.materialWorkspace)throw new AppError('工作空间已切换，请重新扫描本地素材库。',409,'workspace_changed');
   const sourceKey=String(req.body.sourceKey||'');
   if(!/^[a-f0-9]{64}$/.test(sourceKey))throw new AppError('本地图片来源标识无效。',400);
   const ext=path.extname(req.file.originalname).toLowerCase();
   if(!['.jpg','.jpeg','.png','.webp'].includes(ext))throw new AppError('本地素材库只收录 JPG、PNG 和 WebP 图片。',415);
-  auth.limit(`local-sync:${req.user.workspace}`,220,3600000);
-  const workspace=req.user.workspace,current=await materialsFor(workspace),existing=current.find(asset=>asset.sourceKey===sourceKey);
+  auth.limit(`local-sync:${req.user.materialWorkspace}`,220,3600000);
+  const workspace=req.user.materialWorkspace,current=await materialsFor(workspace),existing=current.find(asset=>asset.sourceKey===sourceKey);
   const contentHash=createHash('sha256').update(req.file.buffer).digest('hex');
   if(existing?.contentHash===contentHash)return res.json({status:'unchanged',asset:publicAsset(existing)});
   const duplicate=current.find(asset=>asset.contentHash===contentHash);
@@ -187,12 +200,12 @@ export function createApp(config,store){
   classifier.enqueue(workspace,asset.id);
  });
  app.get('/api/materials/:id/file',async(req,res)=>{
-  const a=await materialStore.get(req.params.id,req.user.workspace);if(!a)throw new AppError('素材不存在。',404);
+  const a=await materialStore.get(req.params.id,req.user.materialWorkspace);if(!a)throw new AppError('素材不存在。',404);
   res.type(a.mime);res.set('Content-Disposition',`${a.kind==='image'?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(a.name)}`);
   res.send(await storage.read(a.filename));
  });
  app.patch('/api/materials/:id',async(req,res)=>{
-  const a=await materialStore.get(req.params.id,req.user.workspace);if(!a)throw new AppError('素材不存在。',404);
+  const a=await materialStore.get(req.params.id,req.user.materialWorkspace);if(!a)throw new AppError('素材不存在。',404);
   const description=String(req.body.description??a.description).slice(0,12000),text=String(req.body.text??a.text).slice(0,120000);
   const kind=a.kind==='image'?'image':(['document','terminology'].includes(req.body.kind)?req.body.kind:a.kind);
   let capturedAt=a.capturedAt||null,capturedAtSource=a.capturedAtSource||null,classification=a.classification||{status:'pending',topicPath:[],tags:[]};
@@ -216,33 +229,33 @@ export function createApp(config,store){
       reviewReason:aiRunning?'已保存修改，AI 仍在后台核对图片。':'已由用户确认。',
     };
   }
-  res.json(await materialStore.put(a.id,req.user.workspace,{...a,description,text,kind,capturedAt,capturedAtSource,classification,status:(description.trim()||text.trim())?'ready':'needs-description'}));
+  res.json(await materialStore.put(a.id,req.user.materialWorkspace,{...a,description,text,kind,capturedAt,capturedAtSource,classification,status:(description.trim()||text.trim())?'ready':'needs-description'}));
  });
  app.post('/api/materials/:id/classify',async(req,res)=>{
-  const a=await materialStore.get(req.params.id,req.user.workspace);if(!a||a.kind!=='image')throw new AppError('图片素材不存在。',404);
-  if(!visionAvailable(req.user.workspace))throw new AppError('尚未配置视觉模型。',503);
+  const a=await materialStore.get(req.params.id,req.user.materialWorkspace);if(!a||a.kind!=='image')throw new AppError('图片素材不存在。',404);
+  if(!visionAvailable(req.user.materialWorkspace))throw new AppError('尚未配置视觉模型。',503);
   if(['queued','processing'].includes(a.classification?.status))return res.json(publicAsset(a));
-  auth.limit(`classify:${req.user.workspace}`,20,3600000);
+  auth.limit(`classify:${req.user.materialWorkspace}`,20,3600000);
   const selectedTopic=['folder','manual'].includes(a.classification?.topicSource)?a.classification.topicPath||[]:[];
-  const updated=await materialStore.put(a.id,req.user.workspace,{...a,classification:{...waitingClassification(true),topicPath:selectedTopic,folderTopicPath:a.classification?.folderTopicPath||[],topicSource:a.classification?.topicSource||null}});
+  const updated=await materialStore.put(a.id,req.user.materialWorkspace,{...a,classification:{...waitingClassification(true),topicPath:selectedTopic,folderTopicPath:a.classification?.folderTopicPath||[],topicSource:a.classification?.topicSource||null}});
   res.json(publicAsset(updated));
-  classifier.enqueue(req.user.workspace,a.id);
+  classifier.enqueue(req.user.materialWorkspace,a.id);
  });
  app.post('/api/materials/:id/describe',async(req,res)=>{
-  const a=await materialStore.get(req.params.id,req.user.workspace);if(!a||a.kind!=='image')throw new AppError('图片不存在。',404);
-  auth.limit(`vision:${req.user.workspace}`,20,3600000);
-  const snapshot=modelSettings.resolve(req.user.workspace);
-  const description=await describeImage(snapshot,a,storage);res.json(await materialStore.put(a.id,req.user.workspace,{...a,description,status:'ready'}));
+  const a=await materialStore.get(req.params.id,req.user.materialWorkspace);if(!a||a.kind!=='image')throw new AppError('图片不存在。',404);
+  auth.limit(`vision:${req.user.materialWorkspace}`,20,3600000);
+  const snapshot=materialModel(req.user.materialWorkspace);
+  const description=await describeImage(snapshot,a,storage);res.json(await materialStore.put(a.id,req.user.materialWorkspace,{...a,description,status:'ready'}));
  });
  app.delete('/api/materials/:id',async(req,res)=>{
   if(generating.has(req.user.workspace))throw new AppError('文章生成中，请完成后再删除素材。',409);
-  const a=await materialStore.get(req.params.id,req.user.workspace);if(!a)throw new AppError('素材不存在。',404);
-  const referenced=isReferenced(a,req.user.workspace);
+  const a=await materialStore.get(req.params.id,req.user.materialWorkspace);if(!a)throw new AppError('素材不存在。',404);
+  const referenced=isReferenced(a,req.user.materialWorkspace);
   if(referenced)throw new AppError('素材正在被草稿引用，请先删除相关草稿。',409);
-  await materialStore.remove(a.id,req.user.workspace);await storage.remove(a.filename).catch(()=>{});res.json({ok:true});
+  await materialStore.remove(a.id,req.user.materialWorkspace);await storage.remove(a.filename).catch(()=>{});res.json({ok:true});
  });
  app.post('/api/materials/recommend',async(req,res)=>{
-  const workspace=req.user.workspace,prompt=String(req.body.prompt||'').trim().slice(0,6000);
+  const workspace=req.user.materialWorkspace,prompt=String(req.body.prompt||'').trim().slice(0,6000);
   if(!prompt)throw new AppError('请先描述文章专题，再搜索配图。');
   auth.limit(`recommend:${workspace}`,60,3600000);
   const images=(await materialStore.list(workspace)).filter(a=>a.kind==='image'),topicPath=recommendationTopic(prompt,images);
@@ -274,7 +287,9 @@ export function createApp(config,store){
   if(req.body.revision!==(d.updatedAt||d.createdAt))throw new AppError('文章已发生变化，请重新打开最新草稿后编辑。',409);
   if(!Array.isArray(req.body.sections)||req.body.sections.length!==d.sections.length)throw new AppError('请保留原文章的章节结构。',422);
   const candidate={...d,title:req.body.title,digest:req.body.digest,sections:req.body.sections.map((s,i)=>({heading:s?.heading,text:s?.text,imageId:d.sections[i].imageId}))};
-  const assets=[...(await materialStore.list(workspace)),...(config.mode==='demo'&&d.demo?sampleMaterials:[])];
+  const assetLibrary=d.materialWorkspace||workspace;
+  if(!libraries.member(req.user.email,assetLibrary)&&assetLibrary!==workspace)throw new AppError('你已无法访问这篇草稿使用的素材库。',403);
+  const assets=[...(await materialStore.list(assetLibrary)),...(config.mode==='demo'&&d.demo?sampleMaterials:[])];
   const content=parseArticle(candidate,assets);
   const copy=d.status==='synced',id=copy?randomUUID():d.id;
   const updatedAt=new Date(Math.max(Date.now(),Date.parse(d.updatedAt||d.createdAt)+1)).toISOString();
@@ -291,7 +306,9 @@ export function createApp(config,store){
   const d=store.get('draft',req.params.id,req.user.workspace);if(!d)throw new AppError('草稿不存在。',404);
   const urls={},embeds={};
   for(const id of new Set([d.coverAssetId,...d.sections.map(s=>s.imageId)].filter(Boolean))){
-    const a=await materialStore.get(id,req.user.workspace);if(a?.kind==='image'){urls[id]=`https://local-export.invalid/${id}`;embeds[urls[id]]=`data:image/jpeg;base64,${(await storage.read(a.filename)).toString('base64')}`;}
+    const assetLibrary=d.materialWorkspace||req.user.workspace;
+    if(!libraries.member(req.user.email,assetLibrary)&&assetLibrary!==req.user.workspace)throw new AppError('你已无法访问这篇草稿使用的素材库。',403);
+    const a=await materialStore.get(id,assetLibrary);if(a?.kind==='image'){urls[id]=`https://local-export.invalid/${id}`;embeds[urls[id]]=`data:image/jpeg;base64,${(await storage.read(a.filename)).toString('base64')}`;}
   }
   let html=renderArticle(d,urls);for(const [url,data]of Object.entries(embeds))html=html.replaceAll(url,data);
   res.type('html');res.set('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(d.title)}.html`);
@@ -299,7 +316,9 @@ export function createApp(config,store){
  });
  const sync=async(user,id)=>{
   if(!wechat.ready(user))throw new AppError('当前工作空间尚未连接公众号，请在设置中查看接入要求。',503,'not_configured');
-  const draft=store.get('draft',id,user.workspace);return syncDraft(store,user.workspace,id,onSend=>wechat.publish(user,draft,onSend));
+  const draft=store.get('draft',id,user.workspace);
+  if(draft&&!libraries.member(user.email,draft.materialWorkspace||user.workspace)&&draft.materialWorkspace!==user.workspace)throw new AppError('你已无法访问这篇草稿使用的素材库。',403);
+  return syncDraft(store,user.workspace,id,onSend=>wechat.publish(user,draft,onSend));
  };
  const draftFromReminder=async reminder=>{
   const {workspace,eventName,eventDate,angle,draftId}=reminder;
@@ -309,7 +328,9 @@ export function createApp(config,store){
   const snapshot=modelSettings.resolve(workspace);
   if(!modelReady(snapshot))throw new AppError('文章生成模型尚未配置，请先在工作空间设置中连接模型。',503);
   const prompt=`请为 ${eventDate} 的${eventName}准备一篇公众号草稿。建议方向：${angle}。只使用所选素材里明确记载的活动事实；若缺少时间、地点、人物或成果，请在 missingFacts 列出，不要编造已经发生的活动。请使用适合发布前审核的语气。`;
-  const all=await materialStore.list(workspace);
+  const owner=store.db.prepare('SELECT email,workspace FROM users WHERE workspace=?').get(workspace);
+  const materialWorkspace=owner?libraries.active(owner):workspace;
+  const all=await materialStore.list(materialWorkspace);
   const eventNames=eventName.split(' × ');
   const relevant=all.filter(asset=>{
    if(asset.kind==='image'&&asset.classification?.status!=='confirmed')return false;
@@ -324,7 +345,7 @@ export function createApp(config,store){
    const missingFacts=[...(generated.missingFacts||[])];
    if(!hasFacts)missingFacts.push(`缺少已核实的${eventName}活动资料，请补充真实时间、地点和内容。`);
    const article={...generated,missingFacts:[...new Set(missingFacts)].slice(0,30)};
-   store.put('draft',draftId,workspace,{...article,id:draftId,prompt,demo:false,status:'local',risks:inspectArticle(article),sourceSnapshots:relevant.map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||''})),createdAt:new Date().toISOString(),parentId:null});
+   store.put('draft',draftId,workspace,{...article,id:draftId,prompt,demo:false,status:'local',materialWorkspace,risks:inspectArticle(article),sourceSnapshots:relevant.map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||''})),createdAt:new Date().toISOString(),parentId:null});
    return {draftId,status:'local',note:'草稿已保存在工作空间，请核对事实和图片后再决定是否同步公众号。'};
   }finally{generating.delete(workspace);}
  };
@@ -332,14 +353,14 @@ export function createApp(config,store){
  app.locals.reminders=reminders;
  app.post('/api/drafts/:id/sync',async(req,res)=>res.json(await sync(req.user,req.params.id)));
  app.post('/api/generate',async(req,res)=>{
-  const {workspace}=req.user,prompt=String(req.body.prompt||'').trim(),demo=req.body.demo===true;
+  const {workspace,materialWorkspace}=req.user,prompt=String(req.body.prompt||'').trim(),demo=req.body.demo===true;
   const snapshot=demo?null:modelSettings.resolve(workspace);
   if(!prompt||prompt.length>6000)throw new AppError('请填写 1–6000 字的创作需求。');
   if(demo&&config.mode!=='demo')throw new AppError('正式模式不支持演示生成。',403);
   if(generating.has(workspace))throw new AppError('当前有文章正在生成，请稍候。',409);
   const ids=Array.isArray(req.body.assetIds)?[...new Set(req.body.assetIds)]:[];
   if(ids.length>20)throw new AppError('每篇文章最多选择 20 份素材。');
-  const assets=await Promise.all(ids.map(async id=>await materialStore.get(id,workspace)||(demo?sampleMaterials.find(x=>x.id===id):null)));
+  const assets=await Promise.all(ids.map(async id=>await materialStore.get(id,materialWorkspace)||(demo?sampleMaterials.find(x=>x.id===id):null)));
   if(assets.some(a=>!a))throw new AppError('部分素材不存在或无权使用，请重新选择。',404);
   const previous=req.body.previousId?store.get('draft',req.body.previousId,workspace):null;
   if(req.body.previousId&&!previous)throw new AppError('原文章不存在。',404);
@@ -347,7 +368,7 @@ export function createApp(config,store){
   try{
     const trends=inspiration.status();
     const generated=demo?demoArticle(prompt,assets,previous):await generateArticle(snapshot,{prompt,assets,previous,season:seasonAt(),trends:req.body.useTrends&&!trends.stale?trends.items:[]});
-    const id=randomUUID();let draft=store.put('draft',id,workspace,{...generated,id,prompt,demo,status:'local',risks:inspectArticle(generated),sourceSnapshots:assets.map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||''})),createdAt:new Date().toISOString(),parentId:previous?.id||null});
+    const id=randomUUID();let draft=store.put('draft',id,workspace,{...generated,id,prompt,demo,status:'local',materialWorkspace,risks:inspectArticle(generated),sourceSnapshots:assets.map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||''})),createdAt:new Date().toISOString(),parentId:previous?.id||null});
     if(req.body.autoSync&&!demo){try{draft=await sync(req.user,id);}catch(error){draft={...store.get('draft',id,workspace),syncError:error.message};store.put('draft',id,workspace,draft);}}
     res.status(201).json(draft);
   }finally{generating.delete(workspace);}

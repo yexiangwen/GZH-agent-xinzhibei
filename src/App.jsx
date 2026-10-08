@@ -9,6 +9,7 @@ import { MaterialLibrary } from './components/MaterialLibrary.jsx';
 import { DraftHistory } from './components/DraftHistory.jsx';
 import { Inspiration } from './components/Inspiration.jsx';
 import { Settings,LoginModal } from './components/Settings.jsx';
+import { MaterialLibraries } from './components/MaterialLibraries.jsx';
 import { Modal,IconButton,Busy } from './components/Shared.jsx';
 
 let startup;
@@ -16,18 +17,18 @@ async function bootstrap(autoDemo=false){let data=await api('/bootstrap');if(aut
 const isMaterialPath=()=>window.location.pathname.replace(/\/+$/,'')==='/materials';
 const isLocalPreview=()=>['localhost','127.0.0.1'].includes(window.location.hostname);
 export function App(){
- const [boot,setBoot]=useState(null),[view,setView]=useState(()=>isMaterialPath()?'materials':'create'),[article,setArticle]=useState(null),[materials,setMaterials]=useState([]),[drafts,setDrafts]=useState([]),[selected,setSelected]=useState([]),[prompt,setPrompt]=useState(''),[recommendations,setRecommendations]=useState([]),[recommendationPrompt,setRecommendationPrompt]=useState(''),[recommendationScope,setRecommendationScope]=useState('any'),[recommendationTopicPath,setRecommendationTopicPath]=useState([]),[automaticRecommendationIds,setAutomaticRecommendationIds]=useState([]),[autoSync,setAutoSync]=useState(true),[useTrends,setUseTrends]=useState(false),[busy,setBusy]=useState(false),[picker,setPicker]=useState(false),[risks,setRisks]=useState(false),[login,setLogin]=useState(false),[toast,setToast]=useState(null),[reader,setReader]=useState(false),[mobileTab,setMobileTab]=useState('create'),[menu,setMenu]=useState(false),[workspaceMenu,setWorkspaceMenu]=useState(false),[startError,setStartError]=useState('');
+ const [boot,setBoot]=useState(null),[view,setView]=useState(()=>isMaterialPath()?'materials':'create'),[article,setArticle]=useState(null),[materials,setMaterials]=useState([]),[drafts,setDrafts]=useState([]),[selected,setSelected]=useState([]),[prompt,setPrompt]=useState(''),[recommendations,setRecommendations]=useState([]),[recommendationPrompt,setRecommendationPrompt]=useState(''),[recommendationScope,setRecommendationScope]=useState('any'),[recommendationTopicPath,setRecommendationTopicPath]=useState([]),[automaticRecommendationIds,setAutomaticRecommendationIds]=useState([]),[autoSync,setAutoSync]=useState(true),[useTrends,setUseTrends]=useState(false),[busy,setBusy]=useState(false),[picker,setPicker]=useState(false),[risks,setRisks]=useState(false),[login,setLogin]=useState(false),[toast,setToast]=useState(null),[reader,setReader]=useState(false),[mobileTab,setMobileTab]=useState('create'),[menu,setMenu]=useState(false),[workspaceMenu,setWorkspaceMenu]=useState(false),[libraryDialog,setLibraryDialog]=useState(false),[startError,setStartError]=useState('');
  const [localLibrary,setLocalLibrary]=useState({supported:localLibrarySupported(),directoryStatus:'loading',directoryName:'',status:'idle',lastScan:null,total:0,processed:0,created:0,updated:0,unchanged:0,skipped:0,failed:0,errors:[]});
  const [cloudLogin,setCloudLogin]=useState(false),[siteUser,setSiteUser]=useState('studio'),[sitePassword,setSitePassword]=useState(''),[siteConnecting,setSiteConnecting]=useState(false);
  const notify=useCallback((message,type='success')=>setToast({message,type,id:Date.now()}),[]);
  const [editing,setEditing]=useState(null);
  const epoch=useRef(0);
  const currentWorkspace=useRef(null);
- currentWorkspace.current=boot?.user?.workspace||null;
+ currentWorkspace.current=boot?.user?.materialWorkspace||null;
  const localSyncRunning=useRef(new Set());
  const localSyncPending=useRef(new Set());
  const refreshData=useCallback(async()=>{const started=epoch.current;const [m,d]=await Promise.all([api('/materials'),api('/drafts')]);if(started!==epoch.current)return;setMaterials(m);setDrafts(d);setSelected(ids=>ids.filter(id=>id.startsWith('sample-')||m.some(a=>a.id===id)));},[]);
- async function refreshLocalLibraryStatus(workspace=boot?.user?.workspace){
+ async function refreshLocalLibraryStatus(workspace=boot?.user?.materialWorkspace){
   if(!workspace)return;
   try{
    const [directoryStatus,directoryName,lastScan]=await Promise.all([getMaterialDirectoryStatus(workspace),getRegisteredDirectoryName(workspace),getMaterialDirectorySummary(workspace)]);
@@ -36,7 +37,7 @@ export function App(){
   }catch(error){if(currentWorkspace.current===workspace)setLocalLibrary(current=>({...current,status:'failed',errors:[{name:'本地素材库',message:error.message||'无法读取文件夹设置。'}]}));}
  }
  async function syncLocalMaterials({manual=false}={}){
-  const workspace=boot?.user?.workspace;
+  const workspace=boot?.user?.materialWorkspace;
   if(!workspace)return;
   if(localSyncRunning.current.has(workspace)){localSyncPending.current.add(workspace);return;}
   localSyncRunning.current.add(workspace);
@@ -93,7 +94,7 @@ export function App(){
   }
  }
  async function registerLocalLibrary(){
-  const workspace=boot?.user?.workspace;if(!workspace)return;
+  const workspace=boot?.user?.materialWorkspace;if(!workspace)return;
   try{
    const registration=await registerMaterialDirectory(workspace);
    if(currentWorkspace.current!==workspace)return;
@@ -102,7 +103,7 @@ export function App(){
   }catch(error){if(error.name!=='AbortError')notify(error.message||'无法登记本地素材库。','error');}
  }
  async function reauthorizeLocalLibrary(){
-  const workspace=boot?.user?.workspace;if(!workspace)return;
+  const workspace=boot?.user?.materialWorkspace;if(!workspace)return;
   const granted=await requestMaterialDirectoryPermission(workspace);
   if(currentWorkspace.current!==workspace)return;
   if(!granted){setLocalLibrary(current=>({...current,directoryStatus:'needs-permission',status:'idle'}));notify('尚未获得文件夹读取权限。','error');return;}
@@ -130,16 +131,16 @@ export function App(){
   if(!boot.user){setLogin(true);return;}
   const draft=drafts.find(item=>item.id===match[1]);
   if(draft)openDraft(draft);
- },[boot?.user?.workspace,drafts]);
- useEffect(()=>{if(boot?.user)refreshLocalLibraryStatus(boot.user.workspace);},[boot?.user?.workspace]);
- useEffect(()=>{if(boot?.user)syncLocalMaterials();},[boot?.user?.workspace]);
+ },[boot?.user?.materialWorkspace,drafts]);
+ useEffect(()=>{if(boot?.user)refreshLocalLibraryStatus(boot.user.materialWorkspace);},[boot?.user?.materialWorkspace]);
+ useEffect(()=>{if(boot?.user)syncLocalMaterials();},[boot?.user?.materialWorkspace]);
  useEffect(()=>{
   if(!boot?.user||view!=='materials')return;
   const refresh=()=>{if(document.visibilityState==='visible')refreshData().catch(()=>{});};
   const timer=setInterval(refresh,8000);
   window.addEventListener('focus',refresh);
   return()=>{clearInterval(timer);window.removeEventListener('focus',refresh);};
- },[boot?.user?.workspace,view,refreshData]);
+ },[boot?.user?.materialWorkspace,view,refreshData]);
  useEffect(()=>{if(!toast)return;const id=setTimeout(()=>setToast(null),7000);return()=>clearTimeout(id);},[toast]);
   function clearAccount(){epoch.current++;setEditing(null);setArticle(null);setMaterials([]);setDrafts([]);setSelected([]);setPrompt('');clearRecommendations(false);setBusy(false);setPicker(false);setRisks(false);setBoot(previous=>previous?{...previous,user:null}:previous);}
  async function refreshAccount(){clearAccount();const started=epoch.current,data=await bootstrap();if(started!==epoch.current)return;setBoot(data);setArticle(data.sampleArticle);setSelected(data.services.mode==='demo'?data.sampleMaterials.map(x=>x.id):[]);if(data.user)await refreshData();}
@@ -181,13 +182,19 @@ export function App(){
  async function exportArticle(){const started=epoch.current;try{const d=article?.id?article:await save();if(!d||started!==epoch.current)return;const response=await fetch(`/api/drafts/${d.id}/export`);if(!response.ok){const err=await response.json();throw new Error(err.error);}const blob=await response.blob();if(started!==epoch.current)return;const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=d.title+'.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);notify('HTML 文件已导出。');}catch(e){if(started===epoch.current)notify(e.message,'error');}}
  async function sync(){if(busy||!article?.id)return;const started=epoch.current;setBusy(true);try{const d=await api(`/drafts/${article.id}/sync`,{method:'POST'});if(started!==epoch.current)return;setArticle(d);await refreshData();if(started===epoch.current)notify('文章已成功存入公众号草稿箱。');}catch(e){if(started!==epoch.current)return;notify(e.message,'error');const list=await api('/drafts').catch(()=>[]);if(started!==epoch.current)return;setDrafts(list);const d=list.find(x=>x.id===article.id);if(d)setArticle(d);}finally{if(started===epoch.current)setBusy(false);}}
  async function deleteDraft(d){if(!window.confirm(`删除本地草稿「${d.title}」？微信中的草稿不会被删除。`))return;const started=epoch.current;try{await api(`/drafts/${d.id}`,{method:'DELETE'});if(started!==epoch.current)return;await refreshData();if(started!==epoch.current)return;if(article?.id===d.id)setArticle(null);notify('本地草稿记录已删除。');}catch(e){if(started===epoch.current)notify(e.message,'error');}}
- function openDraft(d){setArticle(d);clearRecommendations();setSelected([...new Set([...d.sources,d.coverAssetId,...d.sections.map(s=>s.imageId)].filter(Boolean))]);setPrompt('');setMobileTab('preview');changeView('create');}
+ async function openDraft(d){
+  if(d.materialWorkspace&&d.materialWorkspace!==boot?.user?.materialWorkspace){
+   try{await api(`/material-libraries/${d.materialWorkspace}/activate`,{method:'POST'});await refreshAccount();}
+   catch(error){notify(`无法打开草稿使用的素材库：${error.message}`,'error');return;}
+  }
+  setArticle(d);clearRecommendations();setSelected([...new Set([...(d.sources||[]),d.coverAssetId,...d.sections.map(s=>s.imageId)].filter(Boolean))]);setPrompt('');setMobileTab('preview');changeView('create');
+ }
  async function logout(){clearAccount();await api('/auth/logout',{method:'POST'});await refreshAccount();setWorkspaceMenu(false);notify('已退出登录。');}
  if(!boot)return <div className="app-loading"><Leaf size={36} weight="duotone"/><h1>内容工作台</h1>{cloudLogin?<form className="cloud-site-login" onSubmit={connectCloudSite}><p>连接团队的云端素材库。这里填写的是共享网站的访问密码，不是模型 API Key。</p><label>网站账号<input value={siteUser} onChange={event=>setSiteUser(event.target.value)} autoComplete="username" required/></label><label>网站密码<input type="password" value={sitePassword} onChange={event=>setSitePassword(event.target.value)} autoComplete="current-password" required/></label>{startError&&<p role="alert">{startError}</p>}<button className="primary" disabled={siteConnecting}>{siteConnecting?'正在连接…':'连接共享素材库'}</button></form>:startError?<><p>{startError}</p><button className="primary" onClick={()=>location.reload()}>重新连接</button></>:<Busy text="正在打开你的创作空间…"/>}</div>;
  const nav=[['create',FileText,'新建文章'],['materials',Folder,'素材库'],['drafts',Files,'草稿记录'],['inspiration',CalendarBlank,'灵感日历']];
  return <div className={`app-shell ${menu?'nav-open':''} ${reader?'reading':''}`}>
   <aside className="sidebar"><button className="brand" onClick={()=>changeView('create')}><Leaf size={34} weight="duotone"/><strong>内容工作台</strong></button><nav aria-label="主导航">{nav.map(([key,Icon,label])=><button className={view===key?'active':''} aria-current={view===key?'page':undefined} onClick={()=>{if(key==='create')newArticle();else if(requireUser())changeView(key);}} key={key}><Icon size={23}/><span>{label}</span>{key==='drafts'&&drafts.length>0&&<small>{drafts.length}</small>}</button>)}</nav><div className="sidebar-bottom"><span className="workspace-status"><i/>{isLocalPreview()&&['localhost','127.0.0.1'].includes(new URL(__MATERIAL_API_TARGET__).hostname)?'本机素材空间':boot.services.mode==='demo'?'共享演示空间':'创作工作空间'}</span><button className={view==='settings'?'active':''} onClick={()=>changeView('settings')}><GearSix size={24}/><span>设置</span></button></div></aside>
-  <div className="main-shell"><header className="topbar"><div className="topbar-left"><IconButton label="切换导航" onClick={()=>setMenu(!menu)}><List size={24}/></IconButton><span>{view==='create'?'创作工作台':nav.find(x=>x[0]===view)?.[2]||'工作空间设置'}</span></div><div className="topbar-right"><div className="workspace-picker"><button className="workspace-button" onClick={()=>setWorkspaceMenu(!workspaceMenu)} aria-expanded={workspaceMenu}>{boot.user?.email==='demo@local.invalid'?'示例工作空间':'创作工作空间'}<CaretDown size={14}/></button>{workspaceMenu&&<div className="dropdown"><strong>{boot.user?.email==='demo@local.invalid'?'本地体验':boot.user?.email||'尚未登录'}</strong><p>每个账号拥有独立的素材与文章。</p><button onClick={()=>{setLogin(true);setWorkspaceMenu(false);}}>邮箱登录 / 切换账号</button><button onClick={()=>changeView('settings')}>工作空间设置</button></div>}</div><span className="topbar-divider"/><button className="account-button" aria-label="公众号连接设置" onClick={()=>changeView('settings')}><WechatLogo size={23} weight="duotone"/><span>{boot.services.wechat?boot.services.accountName:'品牌公众号'}</span><CaretDown size={14}/></button></div></header>
+  <div className="main-shell"><header className="topbar"><div className="topbar-left"><IconButton label="切换导航" onClick={()=>setMenu(!menu)}><List size={24}/></IconButton><span>{view==='create'?'创作工作台':nav.find(x=>x[0]===view)?.[2]||'工作空间设置'}</span></div><div className="topbar-right"><div className="workspace-picker"><button className="workspace-button" onClick={()=>setWorkspaceMenu(!workspaceMenu)} aria-expanded={workspaceMenu}>{boot.libraries?.libraries.find(item=>item.id===boot.libraries.activeId)?.name||'创作工作空间'}<CaretDown size={14}/></button>{workspaceMenu&&<div className="dropdown"><strong>{boot.user?.email==='demo@local.invalid'?'本地体验':boot.user?.email||'尚未登录'}</strong><p>图片与文档可通过邀请码共享；草稿和提醒归各自邮箱。</p>{boot.user?.email!=='demo@local.invalid'&&<button onClick={()=>{setLibraryDialog(true);setWorkspaceMenu(false);}}>管理素材库 / 邀请成员</button>}<button onClick={()=>{setLogin(true);setWorkspaceMenu(false);}}>邮箱登录 / 切换账号</button><button onClick={()=>changeView('settings')}>工作空间设置</button></div>}</div><span className="topbar-divider"/><button className="account-button" aria-label="公众号连接设置" onClick={()=>changeView('settings')}><WechatLogo size={23} weight="duotone"/><span>{boot.services.wechat?boot.services.accountName:'品牌公众号'}</span><CaretDown size={14}/></button></div></header>
   {view==='create'&&<><div className="mobile-tabs"><button className={mobileTab==='create'?'active':''} onClick={()=>setMobileTab('create')}>对话创作</button><button className={mobileTab==='preview'?'active':''} onClick={()=>setMobileTab('preview')}>成品预览</button></div><main className={`creation-grid mobile-${mobileTab}`}><Composer article={article} materials={allMaterials} selected={selected} prompt={prompt} setPrompt={updatePrompt} onSend={generate} onUpload={upload} onPick={()=>{if(requireUser())setPicker(true);}} onRemove={select} busy={busy} services={boot.services} useTrends={useTrends} setUseTrends={setUseTrends} onRisks={()=>setRisks(true)} recommendations={recommendations} recommendationPrompt={recommendationPrompt} recommendationScope={recommendationScope} recommendationTopicPath={recommendationTopicPath}/><ArticlePreview article={article} materials={allMaterials} autoSync={autoSync} setAutoSync={setAutoSync} services={boot.services} onGenerate={generate} onSave={save} onExport={exportArticle} onSettings={()=>changeView('settings')} onSync={sync} onEdit={editArticle} busy={busy} reader={reader} onReader={()=>setReader(!reader)}/></main></>}
   {view==='materials'&&<MaterialLibrary key={epoch.current} materials={allMaterials} selected={selected} onSelect={select} onRefresh={refreshData} notify={notify} services={boot.services} onSettings={()=>changeView('settings')} localLibrary={localLibrary} onRegisterLocalDirectory={registerLocalLibrary} onReauthorizeLocalDirectory={reauthorizeLocalLibrary} onSyncLocalMaterials={syncLocalLibraryNow}/>}
   {view==='drafts'&&<DraftHistory drafts={drafts} onOpen={openDraft} onDelete={deleteDraft} onNew={newArticle}/>}
@@ -197,6 +204,7 @@ export function App(){
    {editing&&<ArticleEditor key={editing.id} article={editing} onClose={()=>setEditing(null)} onSave={saveEdits}/>}
    {picker&&<Modal title="为这篇文章选择素材" onClose={()=>setPicker(false)} wide><MaterialLibrary picker materials={allMaterials} selected={selected} onSelect={select} onRefresh={refreshData} notify={notify} services={boot.services} onDone={()=>setPicker(false)}/></Modal>}
   {risks&&<Modal title="内容与宣传风险检查" onClose={()=>setRisks(false)}><p className="helper">检查是辅助工具。请结合行业要求与真实资料，核实最终内容。</p><div className="risk-list">{article?.risks?.length?article.risks.map((r,i)=><div className="risk-item" key={i}><span className={`badge ${r.level==='high'?'amber':''}`}>{r.level==='high'?'优先处理':'需要核实'} · {r.location}</span><h3>{r.text}</h3><p>{r.message}</p>{r.suggestion&&<p className="suggestion">建议：{r.suggestion}</p>}</div>):<div className="empty-state compact"><CheckCircle size={38}/><h3>未发现规则命中的明显风险</h3><p>这不代表内容已获法律审核，仍需核对产品描述与数据依据。</p></div>}</div><button className="primary full-width" onClick={()=>{setRisks(false);setMobileTab('create');document.querySelector('textarea[aria-label="创作需求"]')?.focus();}}>返回调整文章</button></Modal>}
+  {libraryDialog&&<MaterialLibraries onClose={()=>setLibraryDialog(false)} onChanged={refreshAccount} notify={notify}/>}
   {login&&<LoginModal services={boot.services} onClose={()=>setLogin(false)} onLoggedIn={refreshAccount} notify={notify}/>}
   {toast&&<div className={`toast ${toast.type}`} role={toast.type==='error'?'alert':'status'}>{toast.type==='error'?<WarningCircle size={23}/>:<CheckCircle size={23}/>}<span>{toast.message}</span><IconButton label="关闭提示" onClick={()=>setToast(null)}><X size={17}/></IconButton></div>}
  </div>;

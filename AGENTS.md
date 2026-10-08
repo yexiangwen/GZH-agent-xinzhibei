@@ -61,3 +61,9 @@ For real email testing, a signed-in user may send a rate-limited test message on
 ## Product decisions · 2026-10-07
 
 A verified email account owns one persistent workspace and its material library. Uploads, topic lists, file downloads, edits, deletion, recommendations and generated drafts must stay within that workspace. Switching accounts clears the previous account's materials from the page before loading the next account. Do not reassign existing materials between accounts automatically; the shared demo account remains a separate demo-only workspace.
+
+## Product decisions · 2026-10-08
+
+An email account may create or join multiple material libraries using a one-time invitation code, and switch between them. A joined library shares its images and documents with members, including uploads and editing; drafts, model settings, and seasonal reminders remain private to each email account. Keep each account's existing material library as its personal library and never move old materials automatically. Remember the selected library per account, clear old material state when switching, and retain the source library on generated drafts so their images remain available later.
+
+Seasonal reminder email has one actionable link, “接受”, which opens a read-only confirmation page before draft generation. “忽略” is an informational choice that needs no click and causes no navigation; the same event is not resent.
