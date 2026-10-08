@@ -1,6 +1,7 @@
 import { useState,useEffect,useCallback,useRef } from 'react';
 import { Leaf,FileText,Folder,Files,CalendarBlank,GearSix,CaretDown,WechatLogo,X,CheckCircle,WarningCircle,List } from '@phosphor-icons/react';
 import { api } from './api.js';
+import { recommendArticleImages } from './articleMaterials.js';
 import { getMaterialDirectoryStatus,getMaterialDirectorySummary,getRegisteredDirectoryName,localLibrarySupported,registerMaterialDirectory,requestMaterialDirectoryPermission,saveMaterialDirectorySummary,scanMaterialDirectory } from './localMaterialLibrary.js';
 import { Composer } from './components/Composer.jsx';
 import { ArticleEditor } from './components/ArticleEditor.jsx';
@@ -157,10 +158,26 @@ export function App(){
   const started=epoch.current;setBusy(true);try{
    const demo=!boot.services.ai;
    if(demo&&boot.services.mode!=='demo')throw new Error('请先在设置中连接文章生成模型。');
-   const ids=demo?selected:selected.filter(id=>!id.startsWith('sample-'));
-   const draft=await api('/generate',{method:'POST',body:{prompt:request,assetIds:ids,previousId:article?.id||null,autoSync,useTrends,demo}});
+   let ids=demo?selected:selected.filter(id=>!id.startsWith('sample-'));
+   let matchedTopicPath=null;
+   if(!demo){
+    const available=await api('/materials');if(started!==epoch.current)return;
+    setMaterials(available);
+    if(!available.some(a=>ids.includes(a.id)&&a.kind==='image')){
+     const match=recommendArticleImages(request,available);
+     if(match.assets.length&&ids.length<20){
+      matchedTopicPath=match.topicPath;
+      const documents=available.filter(a=>a.kind==='document'&&a.status==='ready'&&match.topicPath.every((part,index)=>a.classification?.topicPath?.[index]===part)).slice(0,4);
+      ids=[...new Set([...ids,...match.assets.map(a=>a.id),...documents.map(a=>a.id)])].slice(0,20);
+      setSelected(ids);setAutoSync(false);setRecommendations(match.assets);setRecommendationPrompt(request);setRecommendationTopicPath(match.topicPath);setRecommendationScope(match.scope);setAutomaticRecommendationIds(match.assets.map(a=>a.id));
+     }
+    }
+   }
+   const draft=await api('/generate',{method:'POST',body:{prompt:request,assetIds:ids,previousId:article?.id||null,autoSync:matchedTopicPath?false:autoSync,autoSelectImages:Boolean(matchedTopicPath),useTrends,demo}});
+   if(matchedTopicPath)draft.matchedTopicPath=matchedTopicPath;
    if(started!==epoch.current)return;setArticle(draft);setSelected([...new Set([...ids,...(draft.sources||[]),draft.coverAssetId,...draft.sections.map(s=>s.imageId)].filter(Boolean))]);if(draft.matchedTopicPath&&draft.coverAssetId)setAutoSync(false);setPrompt('');clearRecommendations(false);await refreshData();if(started!==epoch.current)return;setMobileTab('preview');
-   notify(draft.syncError?`文章已保存在本地。${draft.syncError}`:draft.matchedTopicPath&&draft.coverAssetId?`已从「${draft.matchedTopicPath.join(' / ')}」专题自动配图并生成草稿，请检查图片与事实后再存入公众号。`:draft.status==='synced'?'文章已成功存入公众号草稿箱。':draft.demo?'演示文章已保存本地，尚未同步微信。':'文章已保存本地草稿；如有专题图片未匹配，请到素材库核对分类。',draft.syncError?'error':'success');
+   const hasImages=draft.coverAssetId||draft.sections.some(s=>s.imageId);
+   notify(draft.syncError?`文章已保存在本地。${draft.syncError}`:draft.matchedTopicPath&&hasImages?`已从「${draft.matchedTopicPath.join(' / ')}」专题自动配图并生成草稿，请检查图片与事实后再存入公众号。`:matchedTopicPath?'已找到专题图片，但本次模型没有把图片排入文章；素材选择已保留，请重新生成。':draft.status==='synced'?'文章已成功存入公众号草稿箱。':draft.demo?'演示文章已保存本地，尚未同步微信。':'文章已保存本地草稿；如有专题图片未匹配，请到素材库核对分类。',draft.syncError||matchedTopicPath&&!hasImages?'error':'success');
   }catch(e){if(started===epoch.current)notify(e.message,'error');}finally{if(started===epoch.current)setBusy(false);}
  }
  async function save(){if(!article||!requireUser())return null;if(article.id){notify('文章已保存在本地草稿记录中。');return article;}const started=epoch.current;setBusy(true);try{const d=await api('/drafts/sample',{method:'POST'});if(started!==epoch.current)return null;setArticle(d);await refreshData();if(started!==epoch.current)return null;notify('示例文章已保存本地。');return d;}catch(e){if(started===epoch.current)notify(e.message,'error');return null;}finally{if(started===epoch.current)setBusy(false);}}

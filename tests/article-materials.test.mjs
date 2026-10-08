@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { recommendArticleImages } from '../src/articleMaterials.js';
+
+const photo=(id,topicPath,capturedAt=null,extra={})=>({id,kind:'image',capturedAt,classification:{topicPath,tags:[]},...extra});
+
+test('an annual meeting recap finds the nested topic without excluding this year',()=>{
+ const result=recommendArticleImages('生成年会的一篇活动回顾',[photo('meeting',['公司','年会'],'2026-09-20'),photo('sports',['体育节'],'2026-09-20')]);
+ assert.deepEqual(result.assets.map(a=>a.id),['meeting']);
+ assert.deepEqual(result.topicPath,['公司','年会']);
+});
+test('an explicit year filters by image time rather than upload time',()=>{
+ const result=recommendArticleImages('写一篇2025年年会文章',[photo('old',['年会'],'2025-12-20',{createdAt:'2026-10-08'}),photo('new',['年会'],'2026-09-20')]);
+ assert.deepEqual(result.assets.map(a=>a.id),['old']);
+});
+test('an exact date excludes other dates and images with unknown capture time',()=>{
+ const result=recommendArticleImages('2026年9月20日年会',[photo('right',['年会'],'2026-09-20'),photo('other',['年会'],'2026-09-21'),photo('unknown',['年会'],null,{createdAt:'2026-09-20'})]);
+ assert.deepEqual(result.assets.map(a=>a.id),['right']);
+});
+test('last year means the previous calendar year even if it is the latest archived year',()=>{
+ const result=recommendArticleImages('去年年会回顾',[photo('previous',['年会'],'2025-12-20'),photo('older',['年会'],'2024-12-20')],2026);
+ assert.deepEqual(result.assets.map(a=>a.id),['previous']);
+});
+test('current manual topics take priority over old AI suggestions',()=>{
+ const result=recommendArticleImages('年会',[photo('corrected',['体育节'],null,{classification:{topicPath:['体育节'],aiTopicPath:['年会'],topicSource:'manual'}})]);
+ assert.deepEqual(result.assets,[]);
+});
+test('a text-only request does not select photos',()=>{
+ assert.deepEqual(recommendArticleImages('年会，纯文字不要配图',[photo('meeting',['年会'])]).assets,[]);
+});

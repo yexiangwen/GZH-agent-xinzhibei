@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { User,Robot,Paperclip,Image as ImageIcon,ArrowUp,Plus,X,WarningCircle,ArrowRight,CheckCircle,Leaf } from '@phosphor-icons/react';
+import { User,Robot,Paperclip,Image as ImageIcon,ArrowUp,Plus,X,WarningCircle,ArrowRight,Check,CheckCircle,Leaf } from '@phosphor-icons/react';
 import { IconButton,AssetIcon,Busy } from './Shared.jsx';
 import { fileSize } from '../api.js';
 

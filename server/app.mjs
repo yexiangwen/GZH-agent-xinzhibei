@@ -19,6 +19,7 @@ import { createInspiration,seasonAt } from './inspiration.mjs';
 import { sampleArticle,sampleMaterials,demoArticle } from './sample.mjs';
 import { createModelSettings } from './model-settings.mjs';
 import { mountModelSettingsRoutes } from './model-settings-routes.mjs';
+import { recommendArticleImages as recommendImages } from '../src/articleMaterials.js';
 
 const normalizeTopicPath=value=>Array.isArray(value)
   ? value.filter(x=>typeof x==='string').map(x=>x.normalize('NFC').trim().slice(0,80)).filter(Boolean).slice(0,4)
@@ -36,13 +37,6 @@ const topicContains=(asset,topicPath)=>{
   const path=normalizeTopicPath(imageClassification(asset).topicPath);
   return topicPath.every((part,index)=>path[index]===part);
 };
-function recommendationTopic(prompt,assets){
-  const paths=[...new Map(assets.map(a=>normalizeTopicPath(imageClassification(a).topicPath)).filter(p=>p.length).map(p=>[topicKey(p),p])).values()];
-  const matches=paths.flatMap(path=>path.map((part,index)=>({path:path.slice(0,index+1),part,index})))
-   .filter(({part})=>part.length>=2&&prompt.includes(part))
-   .sort((a,b)=>b.part.length-a.part.length||b.index-a.index);
-  return matches[0]?.path||null;
-}
 function recommendationScore(asset,prompt,topicPath){
   const c=imageClassification(asset);
   const path=normalizeTopicPath(c.topicPath);
@@ -53,27 +47,6 @@ function recommendationScore(asset,prompt,topicPath){
   if(c.summary&&prompt.includes(c.summary))score+=1;
   score+=topicPath.length===path.length?2:0;
   return score;
-}
-function recommendImages(prompt,images){
- const topicPath=recommendationTopic(prompt,images);
- const wantsLatest=/本届|本次|今年|当前|最近|最新/.test(prompt),wantsPast=/往期|往届|上届|上一届|历届|以前|去年|回顾|旧照/.test(prompt);
- const scope=wantsLatest?'latest':wantsPast?'history':'any';
- if(!topicPath)return {assets:[],scope,topicPath:null};
- let candidates=images.filter(a=>topicContains(a,topicPath));
- const dated=candidates.map(asset=>({asset,year:imageTimelineYear(asset)}));
- const latestYear=dated.reduce((latest,item)=>item.year&&item.year>latest?item.year:latest,'');
- if(scope!=='any'){
-  const timed=dated.filter(item=>item.year&&(scope==='latest'?item.year===latestYear:item.year<latestYear)).map(item=>item.asset);
-  candidates=scope==='latest'&&!latestYear?candidates:timed;
- }
- const ranked=candidates.map(asset=>({asset,score:recommendationScore(asset,prompt,topicPath)})).sort((a,b)=>b.score-a.score);
- let selected=[];
- if(scope==='history'){
-  const groups=new Map();
-  for(const item of ranked){const key=`${topicKey(imageClassification(item.asset).topicPath)}:${imageTimelineYear(item.asset)}`;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item);}
-  while(selected.length<4&&[...groups.values()].some(group=>group.length))for(const group of groups.values())if(group.length&&selected.length<4)selected.push(group.shift());
- }else selected=ranked.slice(0,4);
- return {assets:selected.map(({asset})=>asset),scope,topicPath};
 }
 
 export function createApp(config,store){
@@ -380,6 +353,7 @@ export function createApp(config,store){
     assets.push(...documents.slice(0,Math.max(0,Math.min(4,20-assets.length))));
    }
   }
+  if(!demo&&req.body.autoSelectImages===true)matchedTopicPath=recommendImages(prompt,assets).topicPath;
   const previous=req.body.previousId?store.get('draft',req.body.previousId,workspace):null;
   if(req.body.previousId&&!previous)throw new AppError('原文章不存在。',404);
   auth.limit(`generate:${workspace}`,30,3600000);generating.add(workspace);
