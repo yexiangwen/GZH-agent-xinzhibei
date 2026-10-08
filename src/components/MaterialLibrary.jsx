@@ -1,8 +1,9 @@
-import { useEffect,useRef,useState } from 'react';
+import { useEffect,useMemo,useRef,useState } from 'react';
 import { MagnifyingGlass,UploadSimple,Plus,Check,Trash,Books,CalendarBlank,Tag,ArrowClockwise } from '@phosphor-icons/react';
 import { Modal,IconButton,Busy,AssetIcon } from './Shared.jsx';
 import { api,fileSize } from '../api.js';
 import { collectDirectoryMaterials } from '../localMaterialLibrary.js';
+import { searchMaterials } from '../materialSearch.js';
 
 const imageTabs=[['all','全部素材'],['image','图片'],['document','文档'],['terminology','品牌术语']];
 const pathKey=path=>JSON.stringify(Array.isArray(path)?path:[]);
@@ -15,6 +16,19 @@ const dateSourceLabel={exif:'图片属性',filename:'文件名',manual:'手动�
 export function MaterialLibrary({materials,selected,onSelect,onRefresh,notify,services,picker=false,onDone,onSettings,localLibrary,onRegisterLocalDirectory,onReauthorizeLocalDirectory,onSyncLocalMaterials}){
  const [search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[timeFilter,setTimeFilter]=useState('all'),[exactDate,setExactDate]=useState(''),[reviewFilter,setReviewFilter]=useState('all'),[topicFilter,setTopicFilter]=useState([]),[edit,setEdit]=useState(null),[saving,setSaving]=useState(false),[uploadProgress,setUploadProgress]=useState(null),[folderScanning,setFolderScanning]=useState(false),[topics,setTopics]=useState([]),[batchMode,setBatchMode]=useState(false),[batchSelected,setBatchSelected]=useState([]),[bulkDeleting,setBulkDeleting]=useState(false);
  const input=useRef(null),photoInput=useRef(null),folderInput=useRef(null);
+ const [smartResult,setSmartResult]=useState(null),[searchBusy,setSearchBusy]=useState(false),[searchError,setSearchError]=useState('');
+ const searchVersion=useRef(0);
+ useEffect(()=>()=>{searchVersion.current++;},[]);
+ const materialRevision=useMemo(()=>JSON.stringify(materials.map(a=>[a.id,a.kind,a.name,a.capturedAt,a.classification,a.description,a.text])),[materials]);
+ useEffect(()=>{searchVersion.current++;setSmartResult(null);setSearchBusy(false);setSearchError('');setBatchSelected([]);},[materialRevision]);
+ function changeSearch(value){searchVersion.current++;setSearch(value);setSmartResult(null);setSearchBusy(false);setSearchError('');setBatchSelected([]);}
+ async function smartSearch(){
+  if(!search.trim()||searchBusy)return;
+  const version=++searchVersion.current;setSearchBusy(true);setSearchError('');setBatchSelected([]);
+  try{const result=await api('/materials/search',{method:'POST',body:{query:search.trim()}});if(version===searchVersion.current)setSmartResult({query:search,ids:result.assets.map(a=>a.id),queries:result.queries,limited:result.limited});}
+  catch(error){if(version===searchVersion.current){setSmartResult(null);setSearchError(`${error.message} 当前显示模糊搜索结果。`);}}
+  finally{if(version===searchVersion.current)setSearchBusy(false);}
+ }
  async function loadTopics(){try{const result=await api('/material-topics');setTopics(result.topics||[]);}catch(error){notify(error.message,'error');}}
  useEffect(()=>{loadTopics();},[]);
  useEffect(()=>{
@@ -26,12 +40,14 @@ export function MaterialLibrary({materials,selected,onSelect,onRefresh,notify,se
  const getTopic=path=>topics.find(topic=>pathKey(topic.topicPath)===pathKey(path));
  const matchesTopic=asset=>!topicFilter.length||topicFilter.every((part,index)=>asset.classification?.topicPath?.[index]===part);
  const topicPaths=[...new Map(topics.map(topic=>[pathKey(topic.topicPath),topic.topicPath])).values()];
- const visibleTopics=topicPaths.filter(path=>!search||path.some(part=>part.toLowerCase().includes(search.toLowerCase()))||path.join(' / ').toLowerCase().includes(search.toLowerCase()));
- const visible=materials.filter(asset=>{
+ const localResults=useMemo(()=>searchMaterials(search,materials),[search,materials]);
+ const searchResults=smartResult?.query===search?smartResult.ids.map(id=>materials.find(a=>a.id===id)).filter(Boolean):localResults;
+ const matchedPaths=new Set(searchResults.map(a=>pathKey(a.classification?.topicPath||[])));
+ const visibleTopics=topicPaths.filter(path=>!search||matchedPaths.has(pathKey(path))||searchMaterials(search,[{classification:{topicPath:path}}]).length>0);
+ const visible=searchResults.filter(asset=>{
   const classification=asset.classification||{},year=timelineYear(asset);
-  const searchable=(asset.kind==='image'?[...(classification.topicPath||[]),(classification.topicPath||[]).join(' / ')]:[...(classification.topicPath||[]),asset.name,asset.description,asset.text]).filter(Boolean).join(' ').toLowerCase();
   if(filter!=='all'&&asset.kind!==filter)return false;
-  if(!searchable.includes(search.toLowerCase())||!matchesTopic(asset))return false;
+  if(!matchesTopic(asset))return false;
   if(asset.sample&&(timeFilter==='missing-time'||reviewFilter==='topic'))return false;
   if(exactDate&&(asset.kind!=='image'||timelineDate(asset)!==exactDate))return false;
   if(timeFilter==='missing-time'&&(asset.kind!=='image'||year))return false;
@@ -40,10 +56,11 @@ export function MaterialLibrary({materials,selected,onSelect,onRefresh,notify,se
   return true;
  });
  const batchable=visible.filter(asset=>!asset.sample);
+ useEffect(()=>{setBatchSelected([]);},[search,filter,timeFilter,exactDate,reviewFilter,pathKey(topicFilter),smartResult]);
  function toggleBatch(id){setBatchSelected(ids=>ids.includes(id)?ids.filter(item=>item!==id):[...ids,id]);}
  function leaveBatchMode(){setBatchMode(false);setBatchSelected([]);}
  async function deleteSelected(){
-  const ids=batchSelected.filter(id=>materials.some(asset=>asset.id===id&&!asset.sample));
+  const ids=batchSelected.filter(id=>batchable.some(asset=>asset.id===id));
   if(!ids.length||!window.confirm(`确定删除选中的 ${ids.length} 份素材吗？删除后无法从素材库恢复；正在被草稿引用的素材会保留。`))return;
   setBulkDeleting(true);
   const failures=[];
@@ -128,7 +145,8 @@ export function MaterialLibrary({materials,selected,onSelect,onRefresh,notify,se
     {localLibrary.directoryStatus==='granted'&&<button className="secondary" disabled={localLibrary.status==='scanning'} onClick={onSyncLocalMaterials}>{localLibrary.status==='scanning'?<Busy/>:<><ArrowClockwise size={15}/>立即同步</>}</button>}
    </div>
   </section>}
-  <div className="library-toolbar"><div className="tabs">{imageTabs.map(([key,label])=><button className={filter===key?'active':''} onClick={()=>{setFilter(key);if(key==='document'||key==='terminology'){setTimeFilter('all');setExactDate('');setReviewFilter('all');}}} key={key}>{label}</button>)}</div><label className="search"><MagnifyingGlass size={19}/><input aria-label="搜索专题" placeholder="搜索专题，如：产品 / 水杯" value={search} onChange={event=>setSearch(event.target.value)}/></label></div>
+  <div className="library-toolbar"><div className="tabs">{imageTabs.map(([key,label])=><button className={filter===key?'active':''} onClick={()=>{setFilter(key);if(key==='document'||key==='terminology'){setTimeFilter('all');setExactDate('');setReviewFilter('all');}}} key={key}>{label}</button>)}</div><div className="material-search-controls"><label className="search"><MagnifyingGlass size={19}/><input aria-label="搜索素材" placeholder="专题、标签、说明，如：志愿者 合影" value={search} onChange={event=>changeSearch(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();smartSearch();}}}/></label><button type="button" className="secondary" disabled={!search.trim()||searchBusy} onClick={smartSearch}>{searchBusy?<Busy text="搜索中…"/>:'AI 搜索'}</button></div></div>
+  <div className="material-search-status" role="status" aria-live="polite">{searchError|| (searchBusy?'AI 正在理解关键词与画面描述…':smartResult?.query===search?`AI 搜索 · ${visible.length} 份结果${smartResult.queries.length?` · 关键词：${smartResult.queries.join(' / ')}`:''}${smartResult.limited?' · 已显示部分结果，请补充关键词缩小范围':''}`:search?`模糊搜索 · ${visible.length} 份结果，按相关度排序`:'支持专题、简称、近似词、标签和文档内容；点击 AI 搜索可描述你想找的画面。')}{smartResult&&<button type="button" className="text-button" onClick={()=>{setSmartResult(null);setBatchSelected([]);}}>返回模糊搜索</button>}</div>
   <div className="library-filter-panel">
    <div className="library-filter-line"><span><Tag size={15}/>专题</span><button className={!topicFilter.length?'active':''} onClick={()=>setTopicFilter([])}>全部专题</button>{visibleTopics.map(path=><button className={pathKey(topicFilter)===pathKey(path)?'active':''} key={pathKey(path)} onClick={()=>setTopicFilter(path)}>{path.join(' / ')}</button>)}</div>
    {filter!=='document'&&filter!=='terminology'&&<><div className="library-filter-line"><span><CalendarBlank size={15}/>图片时间</span><button className={timeFilter==='all'&&!exactDate?'active':''} onClick={()=>{setTimeFilter('all');setExactDate('');}}>全部时间</button>{timelineYears.map(year=><button className={timeFilter===year?'active':''} key={year} onClick={()=>{setTimeFilter(year);setExactDate('');}}>{year}</button>)}<button className={timeFilter==='missing-time'?'active':''} onClick={()=>{setTimeFilter('missing-time');setExactDate('');}}>缺少图片时间</button></div><div className="library-filter-line"><label className="material-date-search"><span><CalendarBlank size={15}/>指定日期</span><input type="date" aria-label="按图片时间查找日期" value={exactDate} onChange={event=>{setExactDate(event.target.value);setTimeFilter('all');}}/></label>{exactDate&&<button onClick={()=>setExactDate('')}>清除日期</button>}</div><div className="library-filter-line"><span><Check size={15}/>整理状态</span><button className={reviewFilter==='all'?'active':''} onClick={()=>setReviewFilter('all')}>全部</button><button className={reviewFilter==='topic'?'active':''} onClick={()=>setReviewFilter('topic')}>待确认专题</button></div></>}

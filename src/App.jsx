@@ -1,7 +1,6 @@
 import { useState,useEffect,useCallback,useRef } from 'react';
 import { Leaf,FileText,Folder,Files,CalendarBlank,GearSix,CaretDown,WechatLogo,X,CheckCircle,WarningCircle,List } from '@phosphor-icons/react';
 import { api } from './api.js';
-import { recommendArticleImages } from './articleMaterials.js';
 import { getMaterialDirectoryStatus,getMaterialDirectorySummary,getRegisteredDirectoryName,localLibrarySupported,registerMaterialDirectory,requestMaterialDirectoryPermission,saveMaterialDirectorySummary,scanMaterialDirectory } from './localMaterialLibrary.js';
 import { Composer } from './components/Composer.jsx';
 import { ArticleEditor } from './components/ArticleEditor.jsx';
@@ -159,21 +158,22 @@ export function App(){
    const demo=!boot.services.ai;
    if(demo&&boot.services.mode!=='demo')throw new Error('请先在设置中连接文章生成模型。');
    let ids=demo?selected:selected.filter(id=>!id.startsWith('sample-'));
-   let matchedTopicPath=null;
+   let matchedTopicPath=null,automaticImageIds=[];
    if(!demo){
     const available=await api('/materials');if(started!==epoch.current)return;
     setMaterials(available);
     if(!available.some(a=>ids.includes(a.id)&&a.kind==='image')){
-     const match=recommendArticleImages(request,available);
+     const match=await api('/materials/recommend',{method:'POST',body:{prompt:request}});if(started!==epoch.current)return;
      if(match.assets.length&&ids.length<20){
       matchedTopicPath=match.topicPath;
+      automaticImageIds=match.assets.map(a=>a.id);
       const documents=available.filter(a=>a.kind==='document'&&a.status==='ready'&&match.topicPath.every((part,index)=>a.classification?.topicPath?.[index]===part)).slice(0,4);
       ids=[...new Set([...ids,...match.assets.map(a=>a.id),...documents.map(a=>a.id)])].slice(0,20);
       setSelected(ids);setAutoSync(false);setRecommendations(match.assets);setRecommendationPrompt(request);setRecommendationTopicPath(match.topicPath);setRecommendationScope(match.scope);setAutomaticRecommendationIds(match.assets.map(a=>a.id));
      }
     }
    }
-   const draft=await api('/generate',{method:'POST',body:{prompt:request,assetIds:ids,previousId:article?.id||null,autoSync:matchedTopicPath?false:autoSync,autoSelectImages:Boolean(matchedTopicPath),useTrends,demo}});
+   const draft=await api('/generate',{method:'POST',body:{prompt:request,assetIds:ids,automaticImageIds,previousId:article?.id||null,autoSync:matchedTopicPath?false:autoSync,autoSelectImages:Boolean(matchedTopicPath),useTrends,demo}});
    if(matchedTopicPath)draft.matchedTopicPath=matchedTopicPath;
    if(started!==epoch.current)return;setArticle(draft);setSelected([...new Set([...ids,...(draft.sources||[]),draft.coverAssetId,...draft.sections.map(s=>s.imageId)].filter(Boolean))]);if(draft.matchedTopicPath&&draft.coverAssetId)setAutoSync(false);setPrompt('');clearRecommendations(false);await refreshData();if(started!==epoch.current)return;setMobileTab('preview');
    const hasImages=draft.coverAssetId||draft.sections.some(s=>s.imageId);

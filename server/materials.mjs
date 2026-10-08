@@ -6,6 +6,7 @@ import mammoth from 'mammoth';
 import { PDFParse } from 'pdf-parse';
 import { AppError } from './domain.mjs';
 import { modelChat,visionReady } from './providers.mjs';
+import { fingerprintImage } from './imageRecommendations.mjs';
 
 function exifCaptureDate(exif) {
   if (!Buffer.isBuffer(exif)) return null;
@@ -93,7 +94,7 @@ export async function ingestMaterial(file,storage,description='') {
   }else throw new AppError('支持 JPG、PNG、WebP、TXT、MD、PDF 和 DOCX 文件。',415);
   if(text.length>120000)text=text.slice(0,120000)+'\n[仅提取前 120000 字，请拆分文档以使用剩余内容]';
   const filename=await storage.save(id+suffix,buffer)||id+suffix;
-  return {id,name:file.originalname.slice(0,180),kind,mime,filename,size:buffer.length,contentHash,text,description:description.slice(0,12000),status,createdAt:new Date().toISOString(),...(kind==='image'?{capturedAt,capturedAtSource}: {})};
+  return {id,name:file.originalname.slice(0,180),kind,mime,filename,size:buffer.length,contentHash,text,description:description.slice(0,12000),status,createdAt:new Date().toISOString(),...(kind==='image'?{capturedAt,capturedAtSource,visualFingerprint:await fingerprintImage(buffer)}: {})};
 }
 
 export async function classifyImage(config,asset,storage) {

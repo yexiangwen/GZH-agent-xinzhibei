@@ -11,7 +11,7 @@ test('browser auto-selected images remain in the saved article even when the mod
  const model=http.createServer(async(req,res)=>{
   for await(const chunk of req){};
   res.setHeader('Content-Type','application/json');
-  res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({title:'年会回顾',digest:'年会活动记录',coverAssetId:null,sections:[{heading:'活动',text:'年会照片记录了这次相聚。',imageId:null}],sources:[],missingFacts:['活动时间待确认']})}}]}));
+  res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({title:'年会回顾',digest:'年会活动记录',coverAssetId:null,sections:[{heading:'活动',text:'年会照片记录了这次相聚。布置场地留下记录。开场环节有照片。现场互动有照片。细节展示有照片。合影留下记录。',imageId:null}],sources:[],missingFacts:['活动时间待确认']})}}]}));
  });
  await new Promise(resolve=>model.listen(0,'127.0.0.1',resolve));
  const dir=await mkdtemp(path.join(tmpdir(),'article-images-')),store=createStore(':memory:');
@@ -36,6 +36,13 @@ test('browser auto-selected images remain in the saved article even when the mod
   assert.ok(autoDraft.sources.includes('volunteer'));
   assert.ok(!autoDraft.sources.includes('meeting'));
   assert.equal(store.get('draft',autoDraft.id,'demo-workspace').coverAssetId,'volunteer');
+  for(let i=0;i<8;i++)store.put('material',`process-${i}`,'demo-workspace',{id:`process-${i}`,kind:'image',name:`图${i}.jpg`,description:`不同环节照片${i}`,classification:{topicPath:['流程活动']}});
+  const longer=await fetch(base+'/api/generate',{method:'POST',headers:{cookie,'Content-Type':'application/json'},body:JSON.stringify({prompt:'流程活动800字，配六张图',assetIds:[],autoSync:true})});
+  assert.equal(longer.status,201);const six=await longer.json();
+  assert.equal(new Set([six.coverAssetId,...six.sections.map(s=>s.imageId)].filter(Boolean)).size,6);
+  assert.equal(six.imageSelection.placedCount,6);
+  assert.equal(six.imageSelection.targetCount,6);
+  assert.equal(six.status,'local');
  }finally{
   await new Promise(resolve=>server.close(resolve));
   await new Promise(resolve=>model.close(resolve));

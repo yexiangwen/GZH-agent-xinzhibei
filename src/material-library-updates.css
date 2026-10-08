@@ -150,3 +150,11 @@
   .library .library-filter-line > button { min-height: 36px; font-size: 11px; }
   .material-date-search input { min-height: 40px; }
 }
+/* Search stays usable alongside the existing filters on small screens. */
+.material-search-controls{display:flex;align-items:center;gap:8px;min-width:0;}
+.material-search-controls .search{min-width:0;flex:1;}
+.material-search-controls .secondary{white-space:nowrap;flex-shrink:0;}
+.material-search-status{font-size:12px;color:var(--muted,#68746b);line-height:1.7;margin:8px 0 14px;overflow-wrap:anywhere;}
+.material-search-status .text-button{margin-left:12px;}
+.preview-image-plan{font-size:12px;line-height:1.6;margin:0;padding:8px 18px;background:#f4f7f3;color:#56705b;}
+@media(max-width:700px){.material-search-controls{width:100%;}.material-search-controls .search{width:auto;}.material-search-controls input{width:100%;min-width:0;}}

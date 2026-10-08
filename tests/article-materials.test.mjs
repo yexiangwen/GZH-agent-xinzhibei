@@ -52,3 +52,39 @@ test('partial event names do not match unrelated topics or generic activity word
  const materials=[photo('volunteer',['十二五国际志愿者日']),photo('campus',['校园活动']),photo('product',['保温杯经典款'])];
  for(const prompt of ['志愿者培训活动','写一篇活动文章','保温杯运动款推广'])assert.deepEqual(recommendArticleImages(prompt,materials).assets,[],prompt);
 });
+
+test('image quantity follows article length and explicit Chinese or numeric requests',()=>{
+ const photos=Array.from({length:20},(_,i)=>photo(`p${i}`,['年会'],null,{description:`不同场景${i}`}));
+ assert.equal(recommendArticleImages('年会800字，图片数量自己把控',photos).assets.length,6);
+ assert.equal(recommendArticleImages('年会2000字',photos).assets.length,12);
+ assert.equal(recommendArticleImages('年会800字，配八张图',photos).assets.length,8);
+ assert.equal(recommendArticleImages('年会配2张图片',photos).assets.length,2);
+ assert.equal(recommendArticleImages('年会配0张图片',photos).assets.length,0);
+ assert.equal(recommendArticleImages('年会配100张图',photos).assets.length,16);
+});
+
+test('similar photos are skipped while distinct process scenes are covered in order',()=>{
+ const photos=[
+  photo('group',['年会'],null,{description:'集体合影',contentHash:'group'}),
+  photo('group-copy',['年会'],null,{description:'集体合影',contentHash:'group'}),
+  photo('prepare',['年会'],null,{description:'布置场地，志愿者签到'}),
+  photo('opening',['年会'],null,{description:'开幕致辞'}),
+  photo('interact',['年会'],null,{description:'游戏互动'}),
+  photo('detail',['年会'],null,{description:'礼品特写'}),
+ ];
+ const result=recommendArticleImages('年会800字',photos);
+ assert.equal(result.assets.length,5);
+ assert.equal(result.assets[0].id,'prepare');
+ assert.ok(!result.assets.some(a=>a.id==='group-copy'));
+ assert.ok(result.assets.findIndex(a=>a.id==='opening')<result.assets.findIndex(a=>a.id==='group'));
+});
+
+test('near-identical visual fingerprints are excluded even with different descriptions',()=>{
+ const visualFingerprint={dhash:'0123456789abcdef',ahash:'0123456789abcdef',contrast:40};
+ const result=recommendArticleImages('年会配6张图',[
+  photo('one',['年会'],null,{description:'现场活动',visualFingerprint}),
+  photo('two',['年会'],null,{description:'大家互动',visualFingerprint}),
+  photo('three',['年会'],null,{description:'合影',visualFingerprint:{dhash:'fedcba9876543210',ahash:'fedcba9876543210',contrast:50}}),
+ ]);
+ assert.equal(result.assets.length,2);
+});
