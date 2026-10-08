@@ -38,10 +38,10 @@ const topicContains=(asset,topicPath)=>{
 };
 function recommendationTopic(prompt,assets){
   const paths=[...new Map(assets.map(a=>normalizeTopicPath(imageClassification(a).topicPath)).filter(p=>p.length).map(p=>[topicKey(p),p])).values()];
-  const fullMatches=paths.filter(p=>p.every(part=>prompt.includes(part))).sort((a,b)=>b.length-a.length);
-  if(fullMatches.length)return fullMatches[0];
-  const rootMatches=paths.filter(p=>prompt.includes(p[0])).sort((a,b)=>a.length-b.length);
-  return rootMatches.length?[rootMatches[0][0]]:null;
+  const matches=paths.flatMap(path=>path.map((part,index)=>({path:path.slice(0,index+1),part,index})))
+   .filter(({part})=>part.length>=2&&prompt.includes(part))
+   .sort((a,b)=>b.part.length-a.part.length||b.index-a.index);
+  return matches[0]?.path||null;
 }
 function recommendationScore(asset,prompt,topicPath){
   const c=imageClassification(asset);
@@ -53,6 +53,27 @@ function recommendationScore(asset,prompt,topicPath){
   if(c.summary&&prompt.includes(c.summary))score+=1;
   score+=topicPath.length===path.length?2:0;
   return score;
+}
+function recommendImages(prompt,images){
+ const topicPath=recommendationTopic(prompt,images);
+ const wantsLatest=/本届|本次|今年|当前|最近|最新/.test(prompt),wantsPast=/往期|往届|上届|上一届|历届|以前|去年|回顾|旧照/.test(prompt);
+ const scope=wantsLatest?'latest':wantsPast?'history':'any';
+ if(!topicPath)return {assets:[],scope,topicPath:null};
+ let candidates=images.filter(a=>topicContains(a,topicPath));
+ const dated=candidates.map(asset=>({asset,year:imageTimelineYear(asset)}));
+ const latestYear=dated.reduce((latest,item)=>item.year&&item.year>latest?item.year:latest,'');
+ if(scope!=='any'){
+  const timed=dated.filter(item=>item.year&&(scope==='latest'?item.year===latestYear:item.year<latestYear)).map(item=>item.asset);
+  candidates=scope==='latest'&&!latestYear?candidates:timed;
+ }
+ const ranked=candidates.map(asset=>({asset,score:recommendationScore(asset,prompt,topicPath)})).sort((a,b)=>b.score-a.score);
+ let selected=[];
+ if(scope==='history'){
+  const groups=new Map();
+  for(const item of ranked){const key=`${topicKey(imageClassification(item.asset).topicPath)}:${imageTimelineYear(item.asset)}`;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item);}
+  while(selected.length<4&&[...groups.values()].some(group=>group.length))for(const group of groups.values())if(group.length&&selected.length<4)selected.push(group.shift());
+ }else selected=ranked.slice(0,4);
+ return {assets:selected.map(({asset})=>asset),scope,topicPath};
 }
 
 export function createApp(config,store){
@@ -258,22 +279,8 @@ export function createApp(config,store){
   const workspace=req.user.materialWorkspace,prompt=String(req.body.prompt||'').trim().slice(0,6000);
   if(!prompt)throw new AppError('请先描述文章专题，再搜索配图。');
   auth.limit(`recommend:${workspace}`,60,3600000);
-  const images=(await materialStore.list(workspace)).filter(a=>a.kind==='image'),topicPath=recommendationTopic(prompt,images);
-  const wantsLatest=/本届|本次|今年|当前|最近|最新/.test(prompt),wantsPast=/往期|往届|上届|上一届|历届|以前|去年|回顾|旧照/.test(prompt);
-  const scope=wantsLatest?'latest':wantsPast?'history':'any';
-  if(!topicPath)return res.json({assets:[],scope,topicPath:null});
-  let candidates=images.filter(a=>topicContains(a,topicPath));
-  const dated=candidates.map(asset=>({asset,date:imageTimelineDate(asset),year:imageTimelineYear(asset)}));
-  const latestYear=dated.reduce((latest,item)=>item.year&&item.year>latest?item.year:latest,'');
-  if(scope!=='any')candidates=dated.filter(item=>item.year&&(scope==='latest'?item.year===latestYear:item.year<latestYear)).map(item=>item.asset);
-  const ranked=candidates.map(asset=>({asset,score:recommendationScore(asset,prompt,topicPath)})).sort((a,b)=>b.score-a.score);
-  let selected=[];
-  if(scope==='history'){
-    const groups=new Map();
-    for(const item of ranked){const key=`${topicKey(imageClassification(item.asset).topicPath)}:${imageTimelineYear(item.asset)}`;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item);}
-    while(selected.length<4&&[...groups.values()].some(group=>group.length))for(const group of groups.values())if(group.length&&selected.length<4)selected.push(group.shift());
-  }else selected=ranked.slice(0,4);
-  res.json({assets:selected.map(({asset})=>({...asset,url:`/api/materials/${asset.id}/file`})),scope,topicPath});
+  const {assets,scope,topicPath}=recommendImages(prompt,(await materialStore.list(workspace)).filter(a=>a.kind==='image'));
+  res.json({assets:assets.map(asset=>({...asset,url:`/api/materials/${asset.id}/file`})),scope,topicPath});
  });
  app.get('/api/drafts',(req,res)=>res.json(store.list('draft',req.user.workspace)));
  app.post('/api/drafts/sample',(req,res)=>{
@@ -362,14 +369,32 @@ export function createApp(config,store){
   if(ids.length>20)throw new AppError('每篇文章最多选择 20 份素材。');
   const assets=await Promise.all(ids.map(async id=>await materialStore.get(id,materialWorkspace)||(demo?sampleMaterials.find(x=>x.id===id):null)));
   if(assets.some(a=>!a))throw new AppError('部分素材不存在或无权使用，请重新选择。',404);
+  let matchedTopicPath=null;
+  if(!demo&&!assets.some(a=>a.kind==='image')&&!/不要(?:使用)?(?:图片|配图)|纯文字|无图/.test(prompt)){
+   const all=await materialStore.list(materialWorkspace);
+   const match=recommendImages(prompt,all.filter(a=>a.kind==='image'));
+   matchedTopicPath=match.topicPath;
+   assets.push(...match.assets.filter(a=>!ids.includes(a.id)).slice(0,Math.max(0,20-assets.length)));
+   if(match.topicPath){
+    const documents=all.filter(a=>a.kind==='document'&&a.status==='ready'&&topicContains(a,match.topicPath)&&!ids.includes(a.id));
+    assets.push(...documents.slice(0,Math.max(0,Math.min(4,20-assets.length))));
+   }
+  }
   const previous=req.body.previousId?store.get('draft',req.body.previousId,workspace):null;
   if(req.body.previousId&&!previous)throw new AppError('原文章不存在。',404);
   auth.limit(`generate:${workspace}`,30,3600000);generating.add(workspace);
   try{
     const trends=inspiration.status();
     const generated=demo?demoArticle(prompt,assets,previous):await generateArticle(snapshot,{prompt,assets,previous,season:seasonAt(),trends:req.body.useTrends&&!trends.stale?trends.items:[]});
-    const id=randomUUID();let draft=store.put('draft',id,workspace,{...generated,id,prompt,demo,status:'local',materialWorkspace,risks:inspectArticle(generated),sourceSnapshots:assets.map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||''})),createdAt:new Date().toISOString(),parentId:previous?.id||null});
-    if(req.body.autoSync&&!demo){try{draft=await sync(req.user,id);}catch(error){draft={...store.get('draft',id,workspace),syncError:error.message};store.put('draft',id,workspace,draft);}}
+    const matchedImages=matchedTopicPath?assets.filter(a=>a.kind==='image'&&topicContains(a,matchedTopicPath)):[];
+    if(matchedImages.length){
+     const used=new Set([generated.coverAssetId,...generated.sections.map(s=>s.imageId)].filter(Boolean));
+     if(!generated.coverAssetId){generated.coverAssetId=matchedImages[0].id;used.add(generated.coverAssetId);}
+     for(const section of generated.sections){const next=matchedImages.find(a=>!used.has(a.id));if(!next)break;if(!section.imageId){section.imageId=next.id;used.add(next.id);}}
+     generated.sources=[...new Set([...generated.sources,...used])];
+    }
+    const id=randomUUID();let draft=store.put('draft',id,workspace,{...generated,id,prompt,demo,status:'local',materialWorkspace,matchedTopicPath,risks:inspectArticle(generated),sourceSnapshots:assets.map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||''})),createdAt:new Date().toISOString(),parentId:previous?.id||null});
+    if(req.body.autoSync&&!demo&&!matchedImages.length){try{draft=await sync(req.user,id);}catch(error){draft={...store.get('draft',id,workspace),syncError:error.message};store.put('draft',id,workspace,draft);}}
     res.status(201).json(draft);
   }finally{generating.delete(workspace);}
  });
