@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtemp,rm } from 'node:fs/promises';
+import { mkdtemp,rm,writeFile } from 'node:fs/promises';
+import sharp from 'sharp';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createStore } from '../server/store.mjs';
@@ -9,9 +10,12 @@ import { createApp } from '../server/app.mjs';
 
 test('browser auto-selected images remain in the saved article even when the model omits image IDs',async()=>{
  const model=http.createServer(async(req,res)=>{
-  for await(const chunk of req){};
+  let raw='';for await(const chunk of req)raw+=chunk;
+  const context=JSON.parse(JSON.parse(raw).messages[1].content);
+  const manual=context.prompt.includes('手动');
+  const title=context.prompt.includes('志愿者')?'国际志愿者日':context.prompt.includes('流程活动')?'流程活动':'年会回顾';
   res.setHeader('Content-Type','application/json');
-  res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({title:'年会回顾',digest:'年会活动记录',coverAssetId:null,sections:[{heading:'活动',text:'年会照片记录了这次相聚。布置场地留下记录。开场环节有照片。现场互动有照片。细节展示有照片。合影留下记录。',imageId:null}],sources:[],missingFacts:['活动时间待确认']})}}]}));
+  res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({title,digest:'活动素材记录',coverAssetId:null,sections:manual?[{heading:'开场',text:'开幕致辞。',imageId:'manual-a'},{heading:'发言',text:'主持人发言。',imageId:'manual-b'},{heading:'回顾',text:'回顾开场。',imageId:'manual-a'}]:[{heading:'活动',text:'年会照片记录了这次相聚。布置场地留下记录。开场环节有照片。现场互动有照片。细节展示有照片。合影留下记录。',imageId:null}],sources:[],missingFacts:['活动时间待确认']})}}]}));
  });
  await new Promise(resolve=>model.listen(0,'127.0.0.1',resolve));
  const dir=await mkdtemp(path.join(tmpdir(),'article-images-')),store=createStore(':memory:');
@@ -39,10 +43,24 @@ test('browser auto-selected images remain in the saved article even when the mod
   for(let i=0;i<8;i++)store.put('material',`process-${i}`,'demo-workspace',{id:`process-${i}`,kind:'image',name:`图${i}.jpg`,description:`不同环节照片${i}`,classification:{topicPath:['流程活动']}});
   const longer=await fetch(base+'/api/generate',{method:'POST',headers:{cookie,'Content-Type':'application/json'},body:JSON.stringify({prompt:'流程活动800字，配六张图',assetIds:[],autoSync:true})});
   assert.equal(longer.status,201);const six=await longer.json();
-  assert.equal(new Set([six.coverAssetId,...six.sections.map(s=>s.imageId)].filter(Boolean)).size,6);
-  assert.equal(six.imageSelection.placedCount,6);
+  assert.equal(six.sections.length,1);
+  assert.equal(six.imageSelection.placedCount,1);
   assert.equal(six.imageSelection.targetCount,6);
   assert.equal(six.status,'local');
+  store.put('material','manual-a','demo-workspace',{id:'manual-a',kind:'image',contentHash:'same-photo',description:'开幕致辞'});
+  store.put('material','manual-b','demo-workspace',{id:'manual-b',kind:'image',contentHash:'same-photo',description:'主持人发言'});
+  const manualResponse=await fetch(base+'/api/generate',{method:'POST',headers:{cookie,'Content-Type':'application/json'},body:JSON.stringify({prompt:'手动选图撰写文章',assetIds:['manual-a','manual-b']})});
+  assert.equal(manualResponse.status,201);const manualDraft=await manualResponse.json();
+  assert.deepEqual(manualDraft.sections.map(s=>s.imageId),['manual-a',null,null]);
+  assert.equal(manualDraft.sourceSnapshots.length,2);
+  const bytes=await sharp({create:{width:40,height:40,channels:3,background:'#fff'}}).png().toBuffer();
+  for(const id of ['old-a','old-b']){
+   await writeFile(path.join(dir,id+'.png'),bytes);
+   store.put('material',id,'demo-workspace',{id,kind:'image',filename:id+'.png',name:id+'.png'});
+  }
+  store.put('draft','old-draft','demo-workspace',{id:'old-draft',title:'旧草稿',digest:'已有正文',status:'local',coverAssetId:null,sections:[{text:'正文一',imageId:'old-a'},{text:'正文二',imageId:'old-b'}],sources:[]});
+  const exported=await fetch(base+'/api/drafts/old-draft/export',{headers:{cookie}});
+  assert.equal(exported.status,200);assert.equal(((await exported.text()).match(/<img /g)||[]).length,1);
  }finally{
   await new Promise(resolve=>server.close(resolve));
   await new Promise(resolve=>model.close(resolve));

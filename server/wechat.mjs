@@ -13,7 +13,7 @@ export async function syncDraft(store,workspace,id,publish){
   let sent=false;locks.add(key);
   store.put('draft',id,workspace,{...draft,status:'syncing',risks});
   try{
-    const mediaId=await publish(()=>{sent=true;});
+    const mediaId=await publish(()=>{sent=true;},draft);
     if(!mediaId)throw new Error('missing media id');
     return store.put('draft',id,workspace,{...draft,status:'synced',mediaId,risks,syncedAt:new Date().toISOString(),syncError:null});
   }catch(error){

@@ -21,10 +21,23 @@ export function imageStage(asset){
  return stages.find(([pattern])=>pattern.test(text))?.[1]??2;
 }
 const signature=asset=>normalizeSearch([asset.description,asset.classification?.summary,...(asset.classification?.tags||[])].filter(Boolean).join(' '));
+export function articleImagePlacements(article,materials=[]){
+ const byId=new Map(materials.map(a=>[a.id,a])),used=[];
+ const unique=id=>{
+  if(!id)return null;
+  const asset=byId.get(id)||{id};
+  if(used.some(other=>similarImages(asset,other)))return null;
+  used.push(asset);return id;
+ };
+ return {coverAssetId:unique(article?.coverAssetId),sectionImageIds:(article?.sections||[]).map(s=>unique(s.imageId))};
+}
 function distance(a,b){if(!/^[0-9a-f]{16}$/i.test(a||'')||!/^[0-9a-f]{16}$/i.test(b||''))return 64;let n=BigInt(`0x${a}`)^BigInt(`0x${b}`),d=0;while(n){d++;n&=n-1n;}return d;}
 export function similarImages(a,b){
  if(a.id===b.id||a.contentHash&&a.contentHash===b.contentHash)return true;
+ if(a.filename&&a.filename===b.filename||a.url&&a.url===b.url)return true;
+ if(a.articleVision?.duplicateOf===b.id||b.articleVision?.duplicateOf===a.id)return true;
  const x=a.visualFingerprint,y=b.visualFingerprint;
+ if(x?.sha256&&x.sha256===y?.sha256)return true;
  if(x&&y&&x.contrast>8&&y.contrast>8&&distance(x.dhash,y.dhash)<=5&&distance(x.ahash,y.ahash)<=6)return true;
  const sa=signature(a),sb=signature(b);
  return !x&&!y&&sa.length>=8&&sa===sb;

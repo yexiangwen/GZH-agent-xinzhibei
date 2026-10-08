@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { createHash } from 'node:crypto';
 import { articleImageCandidates } from '../src/articleMaterials.js';
 import { imageQuantity,selectDiverseImages } from '../src/imageSelection.js';
 
@@ -8,7 +9,21 @@ export async function fingerprintImage(bytes){
  const dhash=[],values=[];
  for(let y=0;y<8;y++)for(let x=0;x<8;x++){dhash.push(Number(pixels[y*9+x]>pixels[y*9+x+1]));values.push(pixels[y*9+x]);}
  const mean=values.reduce((sum,x)=>sum+x,0)/64;
- return {dhash:bitsToHex(dhash),ahash:bitsToHex(values.map(x=>Number(x>mean))),contrast:Math.sqrt(values.reduce((sum,x)=>sum+(x-mean)**2,0)/64)};
+ return {sha256:createHash('sha256').update(bytes).digest('hex'),dhash:bitsToHex(dhash),ahash:bitsToHex(values.map(x=>Number(x>mean))),contrast:Math.sqrt(values.reduce((sum,x)=>sum+(x-mean)**2,0)/64)};
+}
+export async function enrichStoredImages(assets,storage,cache=new Map()){
+ const result=[];
+ for(const asset of assets){
+  if(asset.kind!=='image'){result.push(asset);continue;}
+  let fingerprint=asset.visualFingerprint;
+  const key=`${asset.id}:${asset.contentHash||asset.filename}`;
+  if(!fingerprint&&asset.filename){
+   fingerprint=cache.get(key);
+   if(!fingerprint){try{fingerprint=await fingerprintImage(await storage.read(asset.filename));cache.set(key,fingerprint);if(cache.size>256)cache.delete(cache.keys().next().value);}catch{/* Keep unavailable legacy assets as references; do not fabricate metadata. */}}
+  }
+  result.push(fingerprint?{...asset,visualFingerprint:fingerprint}:asset);
+ }
+ return result;
 }
 export async function recommendStoredImages(prompt,materials,storage,cache=new Map()){
  const {candidates,scope,topicPath}=articleImageCandidates(prompt,materials),targetCount=imageQuantity(prompt).count;
@@ -18,13 +33,7 @@ export async function recommendStoredImages(prompt,materials,storage,cache=new M
  const enriched=[],visited=new Set();
  async function enrich(asset){
   visited.add(asset.id);
-  let fingerprint=asset.visualFingerprint;
-  const key=`${asset.id}:${asset.contentHash||asset.filename}`;
-  if(!fingerprint&&asset.filename){
-   fingerprint=cache.get(key);
-   if(!fingerprint){try{fingerprint=await fingerprintImage(await storage.read(asset.filename));cache.set(key,fingerprint);if(cache.size>256)cache.delete(cache.keys().next().value);}catch{/* Missing legacy files must not break article generation. */}}
-  }
-  enriched.push(fingerprint?{...asset,visualFingerprint:fingerprint}:asset);
+  enriched.push(...await enrichStoredImages([asset],storage,cache));
  }
  for(const asset of pool)await enrich(asset);
  let assets=selectDiverseImages(enriched,targetCount,{history:scope==='history'});
