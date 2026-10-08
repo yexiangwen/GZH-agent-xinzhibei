@@ -1,16 +1,29 @@
 const topic=asset=>Array.isArray(asset.classification?.topicPath)?asset.classification.topicPath.filter(x=>typeof x==='string').map(x=>x.normalize('NFC').trim()).filter(Boolean):[];
 const hasTopic=(asset,path)=>path.every((part,index)=>topic(asset)[index]===part);
+const matchText=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
+function topicMatch(part,request){
+ const full=matchText(part);
+ if(full.length>=2&&request.includes(full))return {exact:true,length:full.length};
+ // Folder dates often use shorthand: 十二五 / 125 / 12·5. Keep the
+ // distinctive event name, rather than loosely matching generic words.
+ const event=full.replace(/^(?:[\d一二三四五六七八九十零〇两]+(?:年|月|日)?)+/u,'').replace(/(?:活动|照片|专题|回顾|素材)+$/u,'');
+ if(event.length>=3&&request.includes(event))return {exact:false,length:event.length};
+ const name=event.endsWith('日')?event.slice(0,-1):event;
+ if(name.length>=4&&request.includes(name))return {exact:false,length:name.length};
+ return null;
+}
 
 // This same selector runs in the browser preview and in the deployed API.
 // Only capture time is used for date filtering; upload time is never a substitute.
 export function recommendArticleImages(prompt,materials,currentYear=Number(new Intl.DateTimeFormat('en',{timeZone:'Asia/Shanghai',year:'numeric'}).format(new Date()))){
- const request=String(prompt||'').normalize('NFC').toLowerCase();
+ const request=String(prompt||'').normalize('NFKC').toLowerCase();
+ const matchingRequest=matchText(request);
  if(/(?:不要|不用|无需)(?:使用|添加|插入)?(?:图片|配图)|纯文字|无图/.test(request))return {assets:[],scope:'any',topicPath:null};
  const images=materials.filter(a=>a.kind==='image');
  const paths=[...new Map(images.map(topic).filter(p=>p.length).map(p=>[JSON.stringify(p),p])).values()];
- const matches=paths.flatMap(path=>path.map((part,index)=>({path:path.slice(0,index+1),part,index})))
-  .filter(({part})=>part.length>=2&&request.includes(part.toLowerCase()))
-  .sort((a,b)=>b.part.length-a.part.length||b.index-a.index);
+ const matches=paths.flatMap(path=>path.map((part,index)=>({path:path.slice(0,index+1),part,index,match:topicMatch(part,matchingRequest)})))
+  .filter(({match})=>match)
+  .sort((a,b)=>Number(b.match.exact)-Number(a.match.exact)||b.match.length-a.match.length||b.index-a.index);
  const topicPath=matches[0]?.path||null;
  if(!topicPath)return {assets:[],scope:'any',topicPath:null};
  let candidates=images.filter(a=>hasTopic(a,topicPath));

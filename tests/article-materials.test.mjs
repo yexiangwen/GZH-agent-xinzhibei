@@ -28,3 +28,17 @@ test('current manual topics take priority over old AI suggestions',()=>{
 test('a text-only request does not select photos',()=>{
  assert.deepEqual(recommendArticleImages('年会，纯文字不要配图',[photo('meeting',['年会'])]).assets,[]);
 });
+
+test('volunteer event matches date shorthand and Chinese folder spelling',()=>{
+ const materials=[photo('volunteer',['十二五国际志愿者日']),photo('meeting',['年会'])];
+ for(const prompt of ['生成一篇125国际志愿者活动的文章800字，图片数量自己把控','12·5国际志愿者日活动回顾','１２５国际志愿者活动','12月5日国际志愿者日活动回顾','写一篇国际志愿者日的文章']){
+  const result=recommendArticleImages(prompt,materials);
+  assert.deepEqual(result.assets.map(a=>a.id),['volunteer'],prompt);
+  assert.deepEqual(result.topicPath,['十二五国际志愿者日']);
+ }
+});
+
+test('partial event names do not match unrelated topics or generic activity words',()=>{
+ const materials=[photo('volunteer',['十二五国际志愿者日']),photo('campus',['校园活动']),photo('product',['保温杯经典款'])];
+ for(const prompt of ['志愿者培训活动','写一篇活动文章','保温杯运动款推广'])assert.deepEqual(recommendArticleImages(prompt,materials).assets,[],prompt);
+});

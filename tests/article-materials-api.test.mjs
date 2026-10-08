@@ -27,6 +27,15 @@ test('browser auto-selected images remain in the saved article even when the mod
   assert.equal(draft.coverAssetId,'meeting');
   assert.ok(draft.sources.includes('meeting'));
   assert.equal(store.get('draft',draft.id,'demo-workspace').coverAssetId,'meeting');
+  store.put('material','volunteer','demo-workspace',{id:'volunteer',kind:'image',name:'志愿者.jpg',description:'志愿者活动照片',classification:{topicPath:['十二五国际志愿者日']}});
+  const automatic=await fetch(base+'/api/generate',{method:'POST',headers:{cookie,'Content-Type':'application/json'},body:JSON.stringify({prompt:'生成一篇125国际志愿者活动的文章800字，图片数量自己把控',assetIds:[]})});
+  assert.equal(automatic.status,201);
+  const autoDraft=await automatic.json();
+  assert.equal(autoDraft.coverAssetId,'volunteer');
+  assert.deepEqual(autoDraft.matchedTopicPath,['十二五国际志愿者日']);
+  assert.ok(autoDraft.sources.includes('volunteer'));
+  assert.ok(!autoDraft.sources.includes('meeting'));
+  assert.equal(store.get('draft',autoDraft.id,'demo-workspace').coverAssetId,'volunteer');
  }finally{
   await new Promise(resolve=>server.close(resolve));
   await new Promise(resolve=>model.close(resolve));
