@@ -22,9 +22,11 @@ export function recommendArticleImages(prompt,materials,currentYear=Number(new I
  const images=materials.filter(a=>a.kind==='image');
  const paths=[...new Map(images.map(topic).filter(p=>p.length).map(p=>[JSON.stringify(p),p])).values()];
  const matches=paths.flatMap(path=>path.map((part,index)=>({path:path.slice(0,index+1),part,index,match:topicMatch(part,matchingRequest)})))
-  .filter(({match})=>match)
-  .sort((a,b)=>Number(b.match.exact)-Number(a.match.exact)||b.match.length-a.match.length||b.index-a.index);
- const topicPath=matches[0]?.path||null;
+  .filter(({match})=>match);
+ const parentScore=path=>path.slice(0,-1).reduce((score,part)=>score+(topicMatch(part,matchingRequest)?.length||0),0);
+ const specific=matches.filter(candidate=>!matches.some(other=>other.path.length>candidate.path.length&&candidate.path.every((part,index)=>other.path[index]===part)))
+  .sort((a,b)=>parentScore(b.path)-parentScore(a.path)||Number(b.match.exact)-Number(a.match.exact)||b.match.length-a.match.length||b.index-a.index);
+ const topicPath=specific[0]?.path||null;
  if(!topicPath)return {assets:[],scope:'any',topicPath:null};
  let candidates=images.filter(a=>hasTopic(a,topicPath));
  const dateMatch=request.match(/((?:19|20)\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})(?:日)?/);

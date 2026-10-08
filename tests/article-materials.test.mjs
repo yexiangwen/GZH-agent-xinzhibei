@@ -9,6 +9,16 @@ test('an annual meeting recap finds the nested topic without excluding this year
  assert.deepEqual(result.assets.map(a=>a.id),['meeting']);
  assert.deepEqual(result.topicPath,['公司','年会']);
 });
+test('an explicitly named child topic takes priority over its longer parent name',()=>{
+ const result=recommendArticleImages('生成公司活动年会回顾',[photo('meeting',['公司活动','年会']),photo('sports',['公司活动','体育节'])]);
+ assert.deepEqual(result.topicPath,['公司活动','年会']);
+ assert.deepEqual(result.assets.map(a=>a.id),['meeting']);
+});
+test('an explicitly named parent disambiguates identical child topic names',()=>{
+ const result=recommendArticleImages('北京年会回顾',[photo('shanghai',['上海','年会']),photo('beijing',['北京','年会'])]);
+ assert.deepEqual(result.topicPath,['北京','年会']);
+ assert.deepEqual(result.assets.map(a=>a.id),['beijing']);
+});
 test('an explicit year filters by image time rather than upload time',()=>{
  const result=recommendArticleImages('写一篇2025年年会文章',[photo('old',['年会'],'2025-12-20',{createdAt:'2026-10-08'}),photo('new',['年会'],'2026-09-20')]);
  assert.deepEqual(result.assets.map(a=>a.id),['old']);
