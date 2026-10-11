@@ -29,7 +29,14 @@ export function articleImageCandidates(prompt,materials,currentYear=Number(new I
   .sort((a,b)=>parentScore(b.path)-parentScore(a.path)||Number(b.match.exact)-Number(a.match.exact)||b.match.length-a.match.length||b.index-a.index);
  const topicPath=specific[0]?.path||null;
  if(!topicPath)return {candidates:[],scope:'any',topicPath:null};
- let candidates=images.filter(a=>hasTopic(a,topicPath));
+ const {candidates,scope}=filterArticleImageTime(prompt,images.filter(a=>hasTopic(a,topicPath)),currentYear);
+ const score=asset=>topic(asset).reduce((sum,part)=>sum+(request.includes(part.toLowerCase())?4:0),0)+(asset.classification?.tags||[]).filter(tag=>typeof tag==='string'&&tag&&request.includes(tag.toLowerCase())).length*3;
+ const ranked=candidates.sort((a,b)=>score(b)-score(a)||(b.capturedAt||'').localeCompare(a.capturedAt||''));
+ return {candidates:ranked,scope,topicPath};
+}
+export function filterArticleImageTime(prompt,images,currentYear=Number(new Intl.DateTimeFormat('en',{timeZone:'Asia/Shanghai',year:'numeric'}).format(new Date()))){
+ const request=String(prompt||'').normalize('NFKC').toLowerCase();
+ let candidates=[...images];
  const dateMatch=request.match(/((?:19|20)\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})(?:日)?/);
  const date=dateMatch?`${dateMatch[1]}-${dateMatch[2].padStart(2,'0')}-${dateMatch[3].padStart(2,'0')}`:null;
  const namedYear=request.match(/(?:^|[^\d])((?:19|20)\d{2})(?!\d|\s*字)/)?.[1];
@@ -40,9 +47,7 @@ export function articleImageCandidates(prompt,materials,currentYear=Number(new I
  else if(year)candidates=candidates.filter(a=>a.capturedAt?.slice(0,4)===year);
  else if(scope==='latest'&&latestYear)candidates=candidates.filter(a=>a.capturedAt?.slice(0,4)===latestYear);
  else if(scope==='history')candidates=candidates.filter(a=>a.capturedAt&&a.capturedAt.slice(0,4)<latestYear);
- const score=asset=>topic(asset).reduce((sum,part)=>sum+(request.includes(part.toLowerCase())?4:0),0)+(asset.classification?.tags||[]).filter(tag=>typeof tag==='string'&&tag&&request.includes(tag.toLowerCase())).length*3;
- const ranked=candidates.sort((a,b)=>score(b)-score(a)||(b.capturedAt||'').localeCompare(a.capturedAt||''));
- return {candidates:ranked,scope,topicPath};
+ return {candidates,scope};
 }
 export function recommendArticleImages(prompt,materials,currentYear){
  const {candidates,scope,topicPath}=articleImageCandidates(prompt,materials,currentYear),targetCount=imageQuantity(prompt).count;

@@ -24,6 +24,7 @@ import { reviewArticleImages } from './articleVision.mjs';
 import { placeArticleImages } from './articleImageLayout.mjs';
 import { smartSearchMaterials } from './materialSearch.mjs';
 import { imageQuantity } from '../src/imageSelection.js';
+import { mountArticleImageReplacement } from './articleImageReplacement.mjs';
 
 const normalizeTopicPath=value=>Array.isArray(value)
   ? value.filter(x=>typeof x==='string').map(x=>x.normalize('NFC').trim().slice(0,80)).filter(Boolean).slice(0,4)
@@ -270,6 +271,7 @@ export function createApp(config,store){
   res.json({...result,assets:result.assets.map(publicAsset)});
  });
  app.get('/api/drafts',(req,res)=>res.json(store.list('draft',req.user.workspace)));
+ mountArticleImageReplacement(app,{store,materialStore,storage,libraries,config,cache:fingerprintCache,publicAsset});
  app.post('/api/drafts/sample',(req,res)=>{
   if(config.mode!=='demo')throw new AppError('示例模式未开放。',404);
   const id=randomUUID(),draft={...sampleArticle,id,status:'local',createdAt:new Date().toISOString()};store.put('draft',id,req.user.workspace,draft);res.status(201).json(draft);
