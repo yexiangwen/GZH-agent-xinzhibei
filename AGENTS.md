@@ -108,6 +108,8 @@ On 新建文章, show 登录 and 邀请码 as a prominent pair of equal-sized ad
 
 The more recent handoff and terminal screenshots identify the current application as Docker under `/home/ubuntu/GZH-agent-xinzhibei/deploy/tencent`, commonly `tencent-app-1` with host port 4175 and the existing material data volume. Treat the earlier `/opt/gzh-agent-5bd2a1a` systemd record as historical and confirm the current directory/container before updating. For the UI release, provide the source from merged main and preserve server `.env`, Caddyfile, Compose/override files, session secret and persistent data. Keep credentials and local data out of release ZIPs; publishing Git commits is separate from the user's manual deployment.
 
+Source ZIPs must carry Unix permissions (ordinary files 0644, executable files 0755); Python ZipFile defaults produced 0600 and caused a confirmed Linux EACCES on /app/server/index.mjs. Use scripts/package-tencent-release.py and verify_tencent_release.py for subsequent Tencent source releases. Keep COPY --chown=node:node for application source and USER node in the Dockerfile. Verify startup-file readability as that user before recreating the application; build success alone does not confirm service startup. Do not repair this by running the application as root or changing the persistent data volume permissions.
+
 The app Dockerfile is `deploy/tencent/Dockerfile`, not a root-level `Dockerfile`. Verify backup input paths before deployment and use the actual nested path in source backup commands.
 
 ## Contextual online article images · 2026-10-15

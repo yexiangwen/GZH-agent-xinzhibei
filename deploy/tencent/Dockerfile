@@ -4,7 +4,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
-COPY . .
+COPY --chown=node:node . .
 RUN npm run build:client && mkdir -p /app/.data && chown node:node /app/.data
 
 ENV NODE_ENV=production

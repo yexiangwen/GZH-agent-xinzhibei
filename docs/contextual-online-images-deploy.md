@@ -34,22 +34,52 @@
 
 源码 ZIP 不包含这些服务器配置和用户数据，也不包含 node_modules。先上传 ZIP 到服务器的 `/home/ubuntu/`，再在 Ubuntu SSH 终端执行。不要把 Windows `C:\...` 路径粘贴到 Ubuntu 执行上传。
 
-Dockerfile 位于 `deploy/tencent/Dockerfile`，不是项目根目录。下面先检查真实路径再备份。修正版 `gzh-contextual-images-20261015-v2.zip` 仅修正此部署说明；如使用修正版，请把下面两处 ZIP 文件名加上 `-v2`。已上传原包的用户可直接使用下面的修正命令，不必重新上传代码。
+Dockerfile 位于 `deploy/tencent/Dockerfile`，不是项目根目录。当前修正版为 `gzh-contextual-images-20261015-v3.zip`：修复旧 ZIP 的 `0600` 源码权限，并让 Docker 将源码复制给实际运行应用的 `node` 用户。旧 v1/v2 包不应继续使用。下面先检查真实路径再备份。
 
 ```bash
 cd /home/ubuntu/GZH-agent-xinzhibei &&
 test -f deploy/tencent/compose.yaml &&
 test -f deploy/tencent/Dockerfile &&
-test -s /home/ubuntu/gzh-contextual-images-20261015.zip &&
-sudo unzip -t /home/ubuntu/gzh-contextual-images-20261015.zip &&
+test -s /home/ubuntu/gzh-contextual-images-20261015-v3.zip &&
+sudo unzip -t /home/ubuntu/gzh-contextual-images-20261015-v3.zip &&
 sudo tar -czf "/home/ubuntu/before-contextual-images-$(date +%Y%m%d-%H%M%S).tar.gz" server src public tests scripts docs package.json package-lock.json deploy/tencent/Dockerfile &&
-sudo unzip -oq /home/ubuntu/gzh-contextual-images-20261015.zip -d /home/ubuntu/GZH-agent-xinzhibei &&
+sudo unzip -oq /home/ubuntu/gzh-contextual-images-20261015-v3.zip -d /home/ubuntu/GZH-agent-xinzhibei &&
 cd deploy/tencent &&
 sudo docker compose build app &&
-sudo docker compose up -d --force-recreate app &&
+sudo docker compose run --rm --no-deps --entrypoint node app -e "require('node:fs').accessSync('/app/server/index.mjs', require('node:fs').constants.R_OK); console.log('Startup file is readable')" &&
+sudo docker compose up -d --no-deps --force-recreate app &&
 sudo docker compose ps app
 ```
 
 如果任何检查失败，后续步骤会停止，SSH 会话保持打开。不要删除持久卷或执行 `docker compose down -v`。需要回滚时用本次备份恢复源码并重新构建，服务器配置和数据卷继续保留。
+
+### 已用旧包更新后出现 EACCES
+
+若日志明确显示 `permission denied, open '/app/server/index.mjs'`，可以直接修正 Dockerfile，不必重新上传完整包。在 Ubuntu SSH 终端执行：
+
+```bash
+cd /home/ubuntu/GZH-agent-xinzhibei/deploy/tencent &&
+sudo cp -p Dockerfile "Dockerfile.before-permission-fix-$(date +%Y%m%d-%H%M%S)" &&
+sudo sed -i 's/^COPY \. \./COPY --chown=node:node . ./' Dockerfile &&
+grep -n -- 'COPY --chown=node:node' Dockerfile &&
+sudo docker compose build app &&
+sudo docker compose run --rm --no-deps --entrypoint node app -e "require('node:fs').accessSync('/app/server/index.mjs', require('node:fs').constants.R_OK); console.log('Startup file is readable')" &&
+sudo docker compose up -d --no-deps --force-recreate app
+```
+
+单独修改宿主机源码所有者不能修复旧镜像。保持容器以 `node` 用户运行，不要为此更改 Compose 的运行用户或扩大数据卷权限。
+
+应用重建后执行下面的 GET 检查（最多等待约一分钟），最后检查状态和本次日志：
+
+```bash
+cd /home/ubuntu/GZH-agent-xinzhibei/deploy/tencent &&
+curl -fsS --retry 12 --retry-delay 2 --retry-connrefused --max-time 3 -o /dev/null -w 'HTTP %{http_code}\n' http://127.0.0.1:4175/api/bootstrap &&
+sudo docker compose ps app &&
+sudo docker compose logs --no-color --since 2m --tail 40 app
+```
+
+`HTTP 200` 表示应用接口已响应；`Restarting` 或其他异常仍需以新日志继续排查，不能仅凭镜像构建成功判断部署完成。当前本地 Windows 环境没有 Docker/Linux 运行时，Linux 容器启动仍需在服务器按以上步骤确认。
+
+今后从已提交源码打包可运行 `python scripts/package-tencent-release.py artifacts/发布包名称.zip`；该工具保留正常的 Unix 读取/执行权限，自动检查 ZIP 内容、权限、服务器配置排除规则，并输出文件清单和 SHA256。也可单独运行 `python scripts/verify_tencent_release.py 发布包.zip`。
 
 部署后清理浏览器缓存/强制刷新，上传一份测试产品文档，开启联网补图，输入“按上传资料介绍产品，加入中秋元素图片”。检查正文无缺料说明、核查事项在正文外、图像旁有示意来源、产品段落不被装饰图覆盖；再试手动换图。真实素材和来源验收完成前不要直接同步公众号。
