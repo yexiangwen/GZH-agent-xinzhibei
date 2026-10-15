@@ -61,7 +61,7 @@ sudo docker compose ps app
 cd /home/ubuntu/GZH-agent-xinzhibei/deploy/tencent &&
 sudo cp -p Dockerfile "Dockerfile.before-permission-fix-$(date +%Y%m%d-%H%M%S)" &&
 sudo sed -i 's/^COPY \. \./COPY --chown=node:node . ./' Dockerfile &&
-grep -n -- 'COPY --chown=node:node' Dockerfile &&
+sudo grep -n -- 'COPY --chown=node:node' Dockerfile &&
 sudo docker compose build app &&
 sudo docker compose run --rm --no-deps --entrypoint node app -e "require('node:fs').accessSync('/app/server/index.mjs', require('node:fs').constants.R_OK); console.log('Startup file is readable')" &&
 sudo docker compose up -d --no-deps --force-recreate app
