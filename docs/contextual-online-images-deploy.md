@@ -34,16 +34,16 @@
 
 源码 ZIP 不包含这些服务器配置和用户数据，也不包含 node_modules。先上传 ZIP 到服务器的 `/home/ubuntu/`，再在 Ubuntu SSH 终端执行。不要把 Windows `C:\...` 路径粘贴到 Ubuntu 执行上传。
 
-Dockerfile 位于 `deploy/tencent/Dockerfile`，不是项目根目录。当前修正版为 `gzh-contextual-images-20261015-v3.zip`：修复旧 ZIP 的 `0600` 源码权限，并让 Docker 将源码复制给实际运行应用的 `node` 用户。旧 v1/v2 包不应继续使用。下面先检查真实路径再备份。
+Dockerfile 位于 `deploy/tencent/Dockerfile`，不是项目根目录。当前修正版为 `gzh-contextual-images-20261015-v4.zip`：修复旧 ZIP 的 `0600` 源码权限，并让 Docker 将源码复制给实际运行应用的 `node` 用户。同时恢复正式网站的服务器统一模型，保留原 .env 配置。旧 v1/v2/v3 包不应继续使用；已部署 v3 的用户可按 docs/tencent-server-model-restore-20261015.md 使用模型恢复小补丁。下面先检查真实路径再备份。
 
 ```bash
 cd /home/ubuntu/GZH-agent-xinzhibei &&
 test -f deploy/tencent/compose.yaml &&
 test -f deploy/tencent/Dockerfile &&
-test -s /home/ubuntu/gzh-contextual-images-20261015-v3.zip &&
-sudo unzip -t /home/ubuntu/gzh-contextual-images-20261015-v3.zip &&
+test -s /home/ubuntu/gzh-contextual-images-20261015-v4.zip &&
+sudo unzip -t /home/ubuntu/gzh-contextual-images-20261015-v4.zip &&
 sudo tar -czf "/home/ubuntu/before-contextual-images-$(date +%Y%m%d-%H%M%S).tar.gz" server src public tests scripts docs package.json package-lock.json deploy/tencent/Dockerfile &&
-sudo unzip -oq /home/ubuntu/gzh-contextual-images-20261015-v3.zip -d /home/ubuntu/GZH-agent-xinzhibei &&
+sudo unzip -oq /home/ubuntu/gzh-contextual-images-20261015-v4.zip -d /home/ubuntu/GZH-agent-xinzhibei &&
 cd deploy/tencent &&
 sudo docker compose build app &&
 sudo docker compose run --rm --no-deps --entrypoint node app -e "require('node:fs').accessSync('/app/server/index.mjs', require('node:fs').constants.R_OK); console.log('Startup file is readable')" &&

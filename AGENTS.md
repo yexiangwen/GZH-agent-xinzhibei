@@ -110,6 +110,8 @@ The more recent handoff and terminal screenshots identify the current applicatio
 
 Source ZIPs must carry Unix permissions (ordinary files 0644, executable files 0755); Python ZipFile defaults produced 0600 and caused a confirmed Linux EACCES on /app/server/index.mjs. Use scripts/package-tencent-release.py and verify_tencent_release.py for subsequent Tencent source releases. Keep COPY --chown=node:node for application source and USER node in the Dockerfile. Verify startup-file readability as that user before recreating the application; build success alone does not confirm service startup. Do not repair this by running the application as root or changing the persistent data volume permissions.
 
+The deployed site previously used the server-managed-model patch, which was present only in a handoff ZIP and was accidentally lost when full source replaced it. In APP_MODE=live, restore that intended contract in tracked source: all authenticated accounts use the server's AI_PROVIDER, AI_BASE_URL, AI_API_KEY, AI_MODEL and AI_VISION_MODEL. Existing workspace model records remain untouched but cannot override or disable the shared server models. Never ask ordinary users to reconnect or supply API keys after an update; render a read-only service status and an explicit rate-limited text/image connection check. Keep independent per-workspace configuration for demo/local mode. Preserve server .env and data volumes in releases and include regression coverage for stale disabled account settings.
+
 The app Dockerfile is `deploy/tencent/Dockerfile`, not a root-level `Dockerfile`. Verify backup input paths before deployment and use the actual nested path in source backup commands.
 
 ## Contextual online article images · 2026-10-15

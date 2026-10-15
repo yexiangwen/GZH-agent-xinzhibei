@@ -20,7 +20,7 @@ if(materialBackend==='aliyun'&&mode!=='live')throw new Error('阿里云素材库
 if(mode==='live'&&(!process.env.SESSION_SECRET||process.env.SESSION_SECRET.length<32))throw new Error('Live mode needs SESSION_SECRET with at least 32 characters');
 const secretFile=path.join(dataDir,'session-secret');if(!existsSync(secretFile))writeFileSync(secretFile,randomBytes(32).toString('hex'));
 const config={mode,origin,trustProxy:process.env.TRUST_PROXY==='loopback',uploadDir,storage,clientDir:path.join(root,'dist/client'),secret:process.env.SESSION_SECRET||readFileSync(secretFile,'utf8'),
- aiKey:process.env.AI_API_KEY,aiBase:process.env.AI_BASE_URL,aiModel:process.env.AI_MODEL,visionModel:process.env.AI_VISION_MODEL,
+ aiProvider:process.env.AI_PROVIDER,aiKey:process.env.AI_API_KEY,aiBase:process.env.AI_BASE_URL,aiModel:process.env.AI_MODEL,visionModel:process.env.AI_VISION_MODEL,
  smtpHost:process.env.SMTP_HOST,smtpPort:Number(process.env.SMTP_PORT||587),smtpUser:process.env.SMTP_USER,smtpPass:process.env.SMTP_PASS,smtpFrom:process.env.SMTP_FROM,
  wechatAppId:process.env.WECHAT_APP_ID,wechatSecret:process.env.WECHAT_APP_SECRET,wechatOwner:process.env.WECHAT_OWNER_EMAIL?.trim().toLowerCase(),wechatName:process.env.WECHAT_ACCOUNT_NAME,wechatAuthor:process.env.WECHAT_AUTHOR,tavilyKey:process.env.TAVILY_API_KEY};
 const store=createStore(path.join(dataDir,'studio.sqlite'));

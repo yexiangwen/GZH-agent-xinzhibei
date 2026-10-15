@@ -15,6 +15,10 @@ export function normalizeModelBase(value){
 }
 
 export function createModelSettings(store,config){
+ const serverManaged=config.mode==='live';
+ const serverProvider=Object.hasOwn(providerDefaults,config.aiProvider)?config.aiProvider:(/deepseek/i.test(config.aiModel||'')?'deepseek':'openai');
+ const serverConfig=()=>({provider:serverProvider,managed:true,aiKey:config.aiKey,aiBase:config.aiBase,aiModel:config.aiModel,visionModel:config.visionModel});
+ const requireWorkspaceSettings=()=>{if(serverManaged)throw new AppError('正式网站的模型由服务器统一提供，无需填写 API Key。',403);};
  const key=Buffer.from(hkdfSync('sha256',Buffer.from(config.secret),Buffer.from('studio-model-settings'),Buffer.from('api-key-encryption-v1'),32));
  const id=workspace=>`model-settings:${workspace}`;
  const load=workspace=>store.get('model-settings',id(workspace),workspace);
@@ -26,6 +30,11 @@ export function createModelSettings(store,config){
   catch{throw new AppError('已保存的模型密钥无法解密，请重新填写 API Key。',422,'key_unreadable');}
  };
  const read=workspace=>{
+  if(serverManaged)return {
+   revision:'server-managed',source:'server',serverManaged:true,activeProvider:serverProvider,
+   providers:Object.fromEntries(Object.entries(providerDefaults).map(([provider,baseUrl])=>[provider,{baseUrl,model:provider===serverProvider?config.aiModel||'':'',visionModel:provider===serverProvider?config.visionModel||'':'',keyConfigured:provider===serverProvider&&Boolean(config.aiKey),keyError:null,test:null}])),
+   environmentConfigured:Boolean(config.aiKey&&config.aiBase&&config.aiModel),environmentVisionConfigured:Boolean(config.aiKey&&config.aiBase&&config.visionModel),environmentModel:config.aiModel||null,environmentVisionModel:config.visionModel||null,
+  };
   const saved=load(workspace),state=saved||initial(),providers={};
   for(const [provider,baseUrl]of Object.entries(providerDefaults)){
    const row=state.providers[provider];let keyConfigured=false,keyError=null;
@@ -39,20 +48,23 @@ export function createModelSettings(store,config){
  return {
   read,
   save(workspace,provider,input){
+   requireWorkspaceSettings();
    providerName(provider);const state=edit(workspace,input.revision),old=state.providers[provider]||{};
    const baseUrl=normalizeModelBase(input.baseUrl),model=field(input.model,'文章模型',200,true),visionModel=field(input.visionModel??'','图片理解模型',200);
    const apiKey=field(input.apiKey??'','API Key',4096);if(/[\r\n]/.test(apiKey))throw new AppError('API Key 不能包含换行。',422);
    const changed=baseUrl!==old.baseUrl||model!==old.model||visionModel!==old.visionModel||Boolean(apiKey);
    return write(workspace,{...state,providers:{...state.providers,[provider]:{baseUrl,model,visionModel,key:apiKey?encrypt(apiKey,workspace,provider):old.key,test:changed?null:old.test||null}}});
   },
-  clearKey(workspace,provider,revision){providerName(provider);const state=edit(workspace,revision);return write(workspace,{...state,activeProvider:state.activeProvider===provider?null:state.activeProvider,providers:{...state.providers,[provider]:{...state.providers[provider],key:null,test:null}}});},
-  activate(workspace,provider,revision){const state=edit(workspace,revision);if(provider!==null){providerName(provider);const row=state.providers[provider];if(!row?.baseUrl||!row.model||!decrypt(row.key,workspace,provider))throw new AppError('请先保存 API 地址、密钥和文章模型。',422);}return write(workspace,{...state,activeProvider:provider});},
+  clearKey(workspace,provider,revision){requireWorkspaceSettings();providerName(provider);const state=edit(workspace,revision);return write(workspace,{...state,activeProvider:state.activeProvider===provider?null:state.activeProvider,providers:{...state.providers,[provider]:{...state.providers[provider],key:null,test:null}}});},
+  activate(workspace,provider,revision){requireWorkspaceSettings();const state=edit(workspace,revision);if(provider!==null){providerName(provider);const row=state.providers[provider];if(!row?.baseUrl||!row.model||!decrypt(row.key,workspace,provider))throw new AppError('请先保存 API 地址、密钥和文章模型。',422);}return write(workspace,{...state,activeProvider:provider});},
   resolve(workspace){
+   if(serverManaged)return serverConfig();
    const state=load(workspace);if(!state)return {provider:'openai',aiKey:config.aiKey,aiBase:config.aiBase,aiModel:config.aiModel,visionModel:config.visionModel};
    if(!state.activeProvider)return {};
    const provider=state.activeProvider,row=state.providers[provider];return {provider,aiKey:decrypt(row.key,workspace,provider),aiBase:row.baseUrl,aiModel:row.model,visionModel:row.visionModel};
   },
-  providerConfig(workspace,provider,revision){providerName(provider);const state=edit(workspace,revision),row=state.providers[provider];if(!row)throw new AppError('请先保存供应商配置。',422);const aiKey=decrypt(row.key,workspace,provider);if(!aiKey)throw new AppError('请先填写并保存 API Key。',422);return {provider,aiKey,aiBase:row.baseUrl,aiModel:row.model,visionModel:row.visionModel};},
-  recordTest(workspace,provider,revision,result){providerName(provider);const state=edit(workspace,revision);return write(workspace,{...state,providers:{...state.providers,[provider]:{...state.providers[provider],test:result}}});},
+  serverConfig(){if(!serverManaged)throw new AppError('当前使用独立工作空间配置。',403);return serverConfig();},
+  providerConfig(workspace,provider,revision){requireWorkspaceSettings();providerName(provider);const state=edit(workspace,revision),row=state.providers[provider];if(!row)throw new AppError('请先保存供应商配置。',422);const aiKey=decrypt(row.key,workspace,provider);if(!aiKey)throw new AppError('请先填写并保存 API Key。',422);return {provider,aiKey,aiBase:row.baseUrl,aiModel:row.model,visionModel:row.visionModel};},
+  recordTest(workspace,provider,revision,result){requireWorkspaceSettings();providerName(provider);const state=edit(workspace,revision);return write(workspace,{...state,providers:{...state.providers,[provider]:{...state.providers[provider],test:result}}});},
  };
 }

@@ -5,12 +5,26 @@ import { Busy } from './Shared.jsx';
 import { modelOptions } from '../model-catalog.mjs';
 
 const names={anthropic:'Anthropic',openai:'OpenAI',deepseek:'DeepSeek',glm:'GLM（智谱）'};
-export function ModelSettings({onChanged}){
+export function ServerModelStatus({data,busy=false,error='',result,onRefresh,onTest}){
+ return <section className="model-settings" aria-labelledby="model-settings-title">
+  <div className="model-settings-heading"><Robot size={29}/><div><h2 id="model-settings-title">模型服务</h2><p>文章生成和图片识别由服务器统一提供，不需要重新连接。</p></div></div>
+  <div className="model-current"><span>当前使用：<strong>{data.environmentModel?`${names[data.activeProvider]||'服务器模型'} · ${data.environmentModel}`:'服务暂不可用'}</strong></span><button type="button" className="text-button" disabled={busy} onClick={onRefresh}><ArrowClockwise size={15}/>刷新状态</button></div>
+  <div className="model-connection-state"><span className={`badge ${data.environmentConfigured?'green':''}`}>文章模型：{data.environmentConfigured?'已配置':'暂不可用'}</span><span className={`badge ${data.environmentVisionConfigured?'green':''}`}>图片识别：{data.environmentVisionConfigured?'已配置':'暂不可用'}</span></div>
+  {data.environmentVisionModel&&<p className="helper">图片模型：{data.environmentVisionModel}</p>}
+  <p className="helper">{data.environmentConfigured?'已沿用服务器配置，可以直接创作。配置状态不代表实际连接检查结果。':'服务器模型配置暂不可用，请联系维护者检查；你无需重新配置。'}</p>
+  <div className="model-buttons"><button type="button" className="secondary" disabled={busy||!data.environmentConfigured} onClick={onTest}>{busy?<Busy text="正在检查…"/>:'检查文章和图片服务'}</button></div>
+  <p className="helper">点击检查会发起少量模型请求；检查图片服务时使用系统测试图，不发送你的素材。</p>
+  {result&&<div className={`model-test-result ${result.ok?'success':'failure'}`} role="status">{result.ok?<CheckCircle size={21}/>:<WarningCircle size={21}/>}<div><strong>{result.message}</strong><small>检查于 {dateTime(result.at)} · 北京时间</small></div></div>}
+  {error&&<p className="inline-error" role="alert">{error}</p>}
+ </section>;
+}
+export function ModelSettings({onChanged,serverManaged=false}){
  const [data,setData]=useState(null),[provider,setProvider]=useState('openai'),[fields,setFields]=useState(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[pending,setPending]=useState(null);
+ const [serverTest,setServerTest]=useState(null);
  const alive=useRef(false);
  function display(state,next=provider){setData(state);setProvider(next);const row=state.providers[next];setFields({baseUrl:row.baseUrl,model:row.model,visionModel:row.visionModel,apiKey:''});setPending(null);}
- async function load(){setBusy(true);setError('');try{const state=await api('/model-settings');if(alive.current)display(state,state.activeProvider||'openai');}catch(e){if(alive.current)setError(e.message);}finally{if(alive.current)setBusy(false);}}
+ async function load(){setBusy(true);setError('');setServerTest(null);try{const state=await api('/model-settings');if(alive.current)display(state,state.activeProvider||'openai');}catch(e){if(alive.current)setError(e.message);}finally{if(alive.current)setBusy(false);}}
  useEffect(()=>{alive.current=true;load();return()=>{alive.current=false;};},[]);
  const saved=data?.providers[provider];
  const dirty=fields&&saved&&(fields.baseUrl!==saved.baseUrl||fields.model!==saved.model||fields.visionModel!==saved.visionModel||Boolean(fields.apiKey));
@@ -25,6 +39,9 @@ export function ModelSettings({onChanged}){
  }
  function save(event){event.preventDefault();action(`/model-settings/providers/${provider}`,'PUT',{...fields,revision:data.revision},'配置已保存；真实可用性请通过测试连接确认。');}
  const test=saved?.test;
+ async function testServer(){if(busy)return;setBusy(true);setError('');setServerTest(null);try{const result=await api('/model-settings/server/test',{method:'POST',body:{}});if(alive.current)setServerTest(result);}catch(e){if(alive.current)setError(e.message);}finally{if(alive.current)setBusy(false);}}
+ if(data?.serverManaged)return <ServerModelStatus data={data} busy={busy} error={error} result={serverTest} onRefresh={load} onTest={testServer}/>;
+ if(serverManaged&&!data)return <section className="model-settings"><div className="model-settings-heading"><Robot size={29}/><div><h2>模型服务</h2><p>文章生成和图片识别由服务器统一提供。</p></div></div><p>{busy?<Busy text="正在读取服务状态…"/>:error}</p>{!busy&&<button className="secondary" onClick={load}>重新读取状态</button>}</section>;
  return <section className="model-settings" aria-labelledby="model-settings-title">
   <div className="model-settings-heading"><Robot size={29}/><div><h2 id="model-settings-title">模型 API</h2><p>分别配置供应商，选择一家用于文章生成与改写。</p></div></div>
   {!data?<><p>{busy?<Busy text="正在读取配置…"/>:error}</p>{!busy&&<button className="secondary" onClick={load}>重新读取</button>}</>:<>

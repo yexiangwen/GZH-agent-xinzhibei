@@ -338,7 +338,7 @@ export function createApp(config,store){
   if(existing)return {draftId,status:existing.status,note:'草稿已保存，请打开草稿记录核对。'};
   if(generating.has(workspace))throw new AppError('当前工作空间正在生成另一篇文章，请稍后重试。',409);
   const snapshot=modelSettings.resolve(workspace);
-  if(!modelReady(snapshot))throw new AppError('文章生成模型尚未配置，请先在工作空间设置中连接模型。',503);
+  if(!modelReady(snapshot))throw new AppError(snapshot.managed?'服务器文章模型暂不可用，请联系维护者。':'文章生成模型尚未配置，请先在工作空间设置中连接模型。',503);
   const prompt=`请为 ${eventDate} 的${eventName}准备一篇公众号草稿。建议方向：${angle}。只使用所选素材里明确记载的活动事实；若缺少时间、地点、人物或成果，请在 missingFacts 列出，不要编造已经发生的活动。请使用适合发布前审核的语气。`;
   const owner=store.db.prepare('SELECT email,workspace FROM users WHERE workspace=?').get(workspace);
   const materialWorkspace=owner?libraries.active(owner):workspace;

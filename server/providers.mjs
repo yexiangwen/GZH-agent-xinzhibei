@@ -15,7 +15,7 @@ function anthropicContent(content){
  });
 }
 export async function modelText(config,messages,{model=config.aiModel,maxTokens=5000,timeoutMs=90000,json=true,signal:parentSignal}={}){
- if(!config.aiKey||!config.aiBase||!model)throw new AppError('尚未连接模型。请在设置中保存并启用模型 API。',503,'not_configured');
+ if(!config.aiKey||!config.aiBase||!model)throw new AppError(config.managed?'服务器模型配置暂不可用，请联系维护者。':'尚未连接模型。请在设置中保存并启用模型 API。',503,'not_configured');
  const anthropic=config.provider==='anthropic',vision=model===config.visionModel&&messages.some(message=>Array.isArray(message.content)),headers={'Content-Type':'application/json'};
  let body;
  if(anthropic){headers['x-api-key']=config.aiKey;headers['anthropic-version']='2023-06-01';body={model,max_tokens:maxTokens,system:messages.filter(m=>m.role==='system').map(m=>m.content).join('\n'),messages:messages.filter(m=>m.role!=='system').map(m=>({role:m.role,content:anthropicContent(m.content)}))};}
