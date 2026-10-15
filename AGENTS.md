@@ -108,6 +108,8 @@ On 新建文章, show 登录 and 邀请码 as a prominent pair of equal-sized ad
 
 The more recent handoff and terminal screenshots identify the current application as Docker under `/home/ubuntu/GZH-agent-xinzhibei/deploy/tencent`, commonly `tencent-app-1` with host port 4175 and the existing material data volume. Treat the earlier `/opt/gzh-agent-5bd2a1a` systemd record as historical and confirm the current directory/container before updating. For the UI release, provide the source from merged main and preserve server `.env`, Caddyfile, Compose/override files, session secret and persistent data. Keep credentials and local data out of release ZIPs; publishing Git commits is separate from the user's manual deployment.
 
+The app Dockerfile is `deploy/tencent/Dockerfile`, not a root-level `Dockerfile`. Verify backup input paths before deployment and use the actual nested path in source backup commands.
+
 ## Contextual online article images · 2026-10-15
 
 The user approved exploring automatic online images for requested seasonal or expressive elements, with candidate review and replacement. Prioritize natural semantic connections between an image and its adjacent article text. Keep actual product and activity images from verified library materials primary. Do not insert decorations merely because a broad keyword matches, fill image quotas, expand prose for pictures, or imply that an online illustration records the user's real activity. Preserve factual grounding and image deduplication. Source availability and failure must be visible; failures must not block the original article workflow. Provider and implementation details remain subject to the written design review.

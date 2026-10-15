@@ -34,12 +34,15 @@
 
 源码 ZIP 不包含这些服务器配置和用户数据，也不包含 node_modules。先上传 ZIP 到服务器的 `/home/ubuntu/`，再在 Ubuntu SSH 终端执行。不要把 Windows `C:\...` 路径粘贴到 Ubuntu 执行上传。
 
+Dockerfile 位于 `deploy/tencent/Dockerfile`，不是项目根目录。下面先检查真实路径再备份。修正版 `gzh-contextual-images-20261015-v2.zip` 仅修正此部署说明；如使用修正版，请把下面两处 ZIP 文件名加上 `-v2`。已上传原包的用户可直接使用下面的修正命令，不必重新上传代码。
+
 ```bash
 cd /home/ubuntu/GZH-agent-xinzhibei &&
 test -f deploy/tencent/compose.yaml &&
+test -f deploy/tencent/Dockerfile &&
 test -s /home/ubuntu/gzh-contextual-images-20261015.zip &&
 sudo unzip -t /home/ubuntu/gzh-contextual-images-20261015.zip &&
-sudo tar -czf "/home/ubuntu/before-contextual-images-$(date +%Y%m%d-%H%M%S).tar.gz" server src public tests scripts docs package.json package-lock.json Dockerfile &&
+sudo tar -czf "/home/ubuntu/before-contextual-images-$(date +%Y%m%d-%H%M%S).tar.gz" server src public tests scripts docs package.json package-lock.json deploy/tencent/Dockerfile &&
 sudo unzip -oq /home/ubuntu/gzh-contextual-images-20261015.zip -d /home/ubuntu/GZH-agent-xinzhibei &&
 cd deploy/tencent &&
 sudo docker compose build app &&
