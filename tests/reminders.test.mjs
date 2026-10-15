@@ -7,8 +7,8 @@ import { createReminders } from '../server/reminders.mjs';
 const now=()=>new Date('2026-09-24T02:00:00.000Z');
 const setup=(overrides={})=>{
  const store=createStore(':memory:');
- store.db.prepare('INSERT INTO users VALUES (?, ?)').run('owner@example.com','workspace-a');
- store.db.prepare('INSERT INTO users VALUES (?, ?)').run('other@example.com','workspace-b');
+ store.db.prepare('INSERT INTO users(email,workspace) VALUES (?, ?)').run('owner@example.com','workspace-a');
+ store.db.prepare('INSERT INTO users(email,workspace) VALUES (?, ?)').run('other@example.com','workspace-b');
  const sent=[],generated=[];
  const mail={read:()=>({configured:true}),sendMessage:async message=>{sent.push(message);}};
  const generate=async reminder=>{generated.push(reminder);return {draftId:'draft-1',synced:false,note:'草稿已保存，等待人工检查。'};};

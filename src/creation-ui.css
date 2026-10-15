@@ -1,3 +1,21 @@
+/* A persistent pair of account actions stays visible above both creation panes. */
+.creation-access-bar{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-shrink:0;padding:16px clamp(20px,2vw,28px);border-bottom:1px solid #dce8d9;background:#f5f9f1}
+.creation-access-copy{display:flex;flex-direction:column;gap:5px;min-width:0}
+.creation-access-copy strong{color:#335b3d;font-size:15px;font-weight:650}
+.creation-access-copy span{color:#7d8e7c;font-size:12px;line-height:1.6;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.creation-access-actions{display:grid;grid-template-columns:1fr 1fr;gap:12px;width:360px;flex-shrink:0}
+.creation-access-actions button{display:flex;align-items:center;justify-content:center;gap:9px;min-height:48px;padding:11px 18px;border:1px solid #3d7048;border-radius:10px;font-size:15px;font-weight:650;transition:background .18s,box-shadow .18s,transform .18s;white-space:nowrap}
+.creation-login-button{background:#396846;color:white;box-shadow:0 4px 12px #365f3e21}
+.creation-login-button:hover{background:#2c5937;box-shadow:0 7px 16px #365f3e2a;transform:translateY(-1px)}
+.creation-invite-button{background:#fff;color:#396846;box-shadow:0 3px 9px #365f3e09}
+.creation-invite-button:hover{background:#e9f3e5;box-shadow:0 7px 16px #365f3e17;transform:translateY(-1px)}
+.creation-access-actions button:active{transform:none}
+.creation-access-actions button:focus-visible{outline:3px solid #9cc59f;outline-offset:3px}
+.reading .creation-access-bar{display:none}
+@media(max-width:960px){.creation-access-copy span{max-width:240px}.creation-access-actions{width:300px}.creation-access-actions button{font-size:14px;min-height:46px;padding:10px 12px}}
+@media(max-width:760px){.creation-access-bar{padding:12px 14px;gap:0}.creation-access-copy{display:none}.creation-access-actions{width:100%;gap:10px}.creation-access-actions button{min-height:46px;font-size:14px}}
+@media(prefers-reduced-motion:reduce){.creation-access-actions button{transition:none}.creation-access-actions button:hover{transform:none}}
+
 /* Shared spacing and type scale for the existing article creation screen. */
 .creation-grid {
   --creation-gutter: clamp(20px, 2vw, 28px);

@@ -1,0 +1,37 @@
+/* Shadcn-inspired login card, scoped so other dialogs retain their current UI. */
+.modal.auth-modal{position:relative;max-width:440px;border:1px solid #e0e7df;border-radius:16px;box-shadow:0 24px 72px #1932232e;overflow:hidden;animation:auth-card-enter .28s cubic-bezier(.2,.8,.2,1)}
+.auth-modal>header{position:absolute;right:10px;top:10px;z-index:1;border:0;padding:0;background:transparent}
+.auth-modal>header h2{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.auth-modal>header .icon-button{width:36px;height:36px;color:#77847a;border-radius:9px;transition:background .18s,color .18s,transform .18s}
+.auth-modal>header .icon-button:hover{background:#eff5ef;color:var(--green);transform:rotate(4deg)}
+.auth-modal .modal-body{padding:36px 40px 32px;overflow:auto}
+.auth-login-form{display:flex;flex-direction:column;min-width:0}
+.auth-brand{display:flex;align-items:center;gap:9px;color:#274a31;font-size:15px;font-weight:700;letter-spacing:.1px;margin:0 auto 26px}
+.auth-brand-mark{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:var(--green);color:#fff;box-shadow:0 5px 12px #37674724}
+.auth-heading{text-align:center;margin-bottom:23px}
+.auth-heading h1{margin:0 0 7px;color:#172019;font-size:25px;line-height:1.3;letter-spacing:-.6px}
+.auth-heading p{margin:0;color:#758077;font-size:13px;line-height:1.7}
+.auth-login-method{display:flex;align-items:center;justify-content:center;gap:7px;min-height:40px;margin:0 0 22px;border:1px solid #dfe9de;border-radius:9px;background:#f3f7f2;color:#45694c;font-size:13px;font-weight:650}
+.auth-field{display:flex;flex-direction:column;gap:7px;margin:0 0 17px;color:#34453a;font-size:13px;font-weight:650;line-height:1.45}
+.auth-field input{width:100%;min-height:44px;border-color:#d9e2d7;border-radius:8px;padding:10px 12px;font-size:14px;transition:border-color .18s,box-shadow .18s}
+.auth-field input:focus{outline:0;border-color:#6d9875;box-shadow:0 0 0 3px #e8f0e8}
+.auth-code-field{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px}
+.auth-secondary,.auth-primary{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border-radius:8px;font-size:13px;font-weight:650;white-space:nowrap;transition:background .18s,border-color .18s,color .18s,transform .18s,box-shadow .18s}
+.auth-secondary{padding:10px 12px;border:1px solid #d7e1d6;background:#fff;color:#3e6347}
+.auth-secondary:hover:not(:disabled){background:#f3f8f2;border-color:#b9cfb9;transform:translateY(-1px)}
+.auth-primary{width:100%;margin-top:3px;padding:11px 16px;border:1px solid var(--green);background:var(--green);color:#fff;box-shadow:0 5px 12px #37674721}
+.auth-primary:hover:not(:disabled){background:#295737;transform:translateY(-1px);box-shadow:0 8px 16px #37674729}
+.auth-primary:active:not(:disabled){transform:translateY(0)}
+.auth-message,.auth-error{margin:-2px 0 15px;padding:10px 12px;border-radius:8px;font-size:12px;line-height:1.65}
+.auth-message{background:#f1f7f0;color:#54725b}
+.auth-error{background:#fff5e7;color:#966121}
+.auth-footnote{margin:17px 4px 0;color:#8a938b;font-size:11px;line-height:1.7;text-align:center}
+.auth-code-status{margin:-5px 0 14px;color:#62816a;font-size:12px;line-height:1.6;font-variant-numeric:tabular-nums}
+.auth-code-status.expired{color:#a27234}
+.auth-resend-help{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:3px 6px;margin:13px 0 0;font-size:11px;line-height:1.6;color:#89948b}
+.auth-resend-help button{padding:4px 2px;min-height:32px;color:#386747;font-size:12px;text-decoration:underline;text-underline-offset:3px}
+.auth-resend-help button:disabled{color:#a4b0a5;text-decoration:none;cursor:default}
+.auth-resend-help button:focus-visible{outline:2px solid #8db695;outline-offset:2px;border-radius:4px}
+@keyframes auth-card-enter{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+@media (max-width:520px){.modal-backdrop:has(.auth-modal){padding:14px}.auth-modal{max-height:calc(100dvh - 28px);border-radius:14px}.auth-modal .modal-body{padding:30px 20px 24px}.auth-brand{margin-bottom:22px}.auth-heading h1{font-size:23px}.auth-heading{margin-bottom:20px}.auth-login-method{margin-bottom:19px}.auth-code-field{grid-template-columns:1fr}.auth-secondary{width:100%}.auth-field{margin-bottom:14px}}
+@media (prefers-reduced-motion:reduce){.modal.auth-modal,.auth-modal *{animation:none!important;transition:none!important}}

@@ -1,5 +1,6 @@
 import { createHmac, randomInt, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { AppError } from './domain.mjs';
+const codeLifetime=60_000;
 export function createAuth(store,config,sendMail=null,clock=Date.now) {
   const db=store.db;
   const hash=v=>createHmac('sha256',config.secret).update(v).digest('hex');
@@ -17,7 +18,7 @@ export function createAuth(store,config,sendMail=null,clock=Date.now) {
   const session=(email,workspace)=>{
     const token=randomBytes(32).toString('hex'),expires=clock()+7*86400000;
     db.prepare('DELETE FROM sessions WHERE expires<?').run(clock());
-    db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(hash(token),email,workspace,expires);
+    db.prepare('INSERT INTO sessions(hash,email,workspace,expires) VALUES(?,?,?,?)').run(hash(token),email,workspace,expires);
     return {token,email,workspace,expires};
   };
   return {
@@ -29,19 +30,21 @@ export function createAuth(store,config,sendMail=null,clock=Date.now) {
       const old=db.prepare('SELECT * FROM otp WHERE email=?').get(email);
       if(old&&clock()-old.sent<60000)throw new AppError('请等待 60 秒后再获取验证码。',429);
       const code=String(randomInt(100000,1000000));
-      db.prepare('INSERT OR REPLACE INTO otp VALUES(?,?,?,?,?)').run(email,hash(email+code),clock()+600000,0,clock());
+      const sent=clock(),expires=sent+codeLifetime;
+      db.prepare('INSERT OR REPLACE INTO otp VALUES(?,?,?,?,?)').run(email,hash(email+code),expires,0,sent);
       try{await sendMail(email,code);}catch{db.prepare('DELETE FROM otp WHERE email=? AND hash=?').run(email,hash(email+code));throw new AppError('验证码发送失败，请检查邮件服务后重试。',502);}
-      return {message:'验证码已发送，10 分钟内有效。',retryAfter:60};
+      const remaining=Math.max(0,Math.ceil((expires-clock())/1000));
+      return {message:'验证码已发送，1 分钟内有效。',retryAfter:remaining,expiresIn:remaining};
     },
     verify(input,code){
       const email=normalize(input);limit(`verify:${email}`,30,600000);
       const row=db.prepare('SELECT * FROM otp WHERE email=?').get(email);
-      if(!row||row.expires<clock()||row.attempts>=5)throw new AppError('验证码无效或已过期，请重新获取。',401);
+      if(!row||Math.min(row.expires,row.sent+codeLifetime)<=clock()||row.attempts>=5)throw new AppError('验证码无效或已过期，请重新获取。',401);
       db.prepare('UPDATE otp SET attempts=attempts+1 WHERE email=?').run(email);
       if(!timingSafeEqual(Buffer.from(row.hash),Buffer.from(hash(email+String(code)))))throw new AppError('验证码不正确。',401);
       db.prepare('DELETE FROM otp WHERE email=?').run(email);
       let user=db.prepare('SELECT * FROM users WHERE email=?').get(email);
-      if(!user){user={email,workspace:randomUUID()};db.prepare('INSERT INTO users VALUES(?,?)').run(email,user.workspace);}
+      if(!user){user={email,workspace:randomUUID()};db.prepare('INSERT INTO users(email,workspace) VALUES(?,?)').run(email,user.workspace);}
       return session(email,user.workspace);
     },
     demo(){if(config.mode!=='demo')throw new AppError('演示入口未开放。',404);return session('demo@local.invalid','demo-workspace');},

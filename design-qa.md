@@ -2,6 +2,27 @@
 
 final result: passed
 
+## Desktop material folders · 2026-10-13
+
+- Source visual: `artifacts/material-folder-reference-20261013.png` (user supplied desktop folder reference).
+- Implementation: `artifacts/material-desktop-folders-20261013.png`, desktop browser viewport 1365 × 900; mobile evidence: `artifacts/material-desktop-folders-mobile-20261013.png`, viewport 390 × 844. Temporary viewport overrides were reset after checking.
+- Image dimensions: reference 1042 × 698 px, desktop capture 1350 × 890 px, phone capture 375 × 812 px. The capture API omits scrollbar space; comparisons use proportional display scaling, with no density-dependent pixel equality assumed.
+- Same-input visual comparison: `artifacts/material-folders-comparison-20261013.png`, rendered from `artifacts/material-folders-comparison-20261013.html`. Source and implementation are displayed together, scaled proportionally rather than treated as pixel-identical screens. The reference is an operating-system icon grid; the implementation retains the existing app navigation, uploads and filters.
+- Focused region: folder silhouettes, image/document emblems, centered names and project counts were inspected in the comparison and the full-size desktop screenshot. Green instead of blue and the three product categories are intentional adaptations.
+
+### Findings and iteration
+
+- The first category-card approach did not satisfy the user's explicit desktop-file-manager direction. It was replaced with independent folder icons and a folder/content navigation flow, without category-card surfaces. This report assesses the revised screenshot evidence.
+- Typography: readable centered labels and subdued counts, with existing app font fallbacks. Image names remain in details; only topics appear below thumbnails.
+- Spacing/layout: independent icons on a regular grid; desktop pictures use 220 px tall previews, phone pictures 158 px. Documents appear in their own icon grid. At 390 px, the document width stays within the viewport (375 px available content) and both image columns fit.
+- Color: the existing green palette is retained; selection and keyboard focus remain visible. Motion is small and disabled with reduced-motion preference.
+- Assets: a transparent generated folder raster supplies the layered silhouette; existing Phosphor emblems identify pictures, documents and terminology. Image cards retain their original files and cropping behavior. Some existing local development materials are synthetic visual test patterns; this change does not alter those stored files.
+- Copy/content: folder labels, quantities and type headings identify the actual materials. Root search shows matching pictures and documents in separate sections, maintaining relevance order within each type.
+- Browser checks: open image/document folders, open a document's details, return to the folder root, search the topic alias `125`, and inspect the phone folder and image layouts. Browser error log was empty. Upload compatibility across real devices was not retested for this visual change.
+- Validation: production build completed; all 115 automated tests passed, including Sites compatibility and material grouping behavior. No remaining actionable P0/P1/P2 findings in the scoped folder adaptation.
+
+final result: passed
+
 ## 比较目标
 
 - 源视觉：`C:/Users/20103/.codex/generated_images/01a08114-a5b6-7163-8c9d-54a3a67eafd7/exec-e801e6a8-88b8-4c1e-9526-00e80ffb4b47.png`
@@ -37,3 +58,29 @@ final result: passed
 - 邮件、真实模型、搜索和微信没有配置凭据，无法在本轮验证真实外部服务结果。
 - 视觉 QA 通过表示本地界面与已选目标的实现可交付，不表示外部客户生产部署或法律审查已通过。
 - P3：源图与实际字体、摄影细节、部分帮助文案的断行存在细微差异；不影响核心流程。
+
+## Login UI · 2026-10-13
+
+**Source visual truth:** `C:/Users/ty/AppData/Local/Temp/codex-clipboard-2f25e533-0e9d-4e9e-b6d7-3884ed6b1c1d.png` (user-supplied shadcn login reference, 3056 × 1656).
+
+**Implementation capture:** `artifacts/login-ui-after-desktop.jpg` (871 × 764; browser viewport 871 × 764 CSS px, DPR 2; email tab with SMTP unavailable in the isolated preview).
+
+**Comparison evidence:** `artifacts/login-ui-design-comparison.jpg`. The comparison crops the reference card and the implementation card, then normalizes both crops to 640 px tall. The reference uses password and social login controls that do not exist in this product; the implementation intentionally uses the existing email OTP flow.
+
+**Focused region comparison:** Header, email-login identifier, form controls, primary action, feedback state, and card boundary were readable in the normalized card comparison. A separate 390 × 844 browser pass confirmed the email-code action stacks cleanly, keeps the dialog inside the viewport, and has no horizontal overflow.
+
+**Findings**
+
+- No actionable P0, P1, or P2 visual mismatches. The centered white card, muted surrounding context, single-column field rhythm, rounded controls, and restrained elevation follow the selected shadcn reference. The green brand mark and email OTP fields are intentional product adaptations.
+
+**Implementation checklist**
+
+- [x] Keep the existing email OTP submission, resend cooldown, validation, success, and error paths.
+- [x] Scope all new visual rules to the auth modal and include narrow-phone layout plus reduced-motion support.
+- [x] Verify the email login view in the browser and run the full automated suite.
+
+**Follow-up polish**
+
+- 邮箱 SMTP 未配置时，登录卡会明确提示服务暂不可用，不伪造验证码已发送状态。
+
+final result: passed

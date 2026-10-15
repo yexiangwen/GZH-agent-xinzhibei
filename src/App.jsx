@@ -3,6 +3,7 @@ import { Leaf,FileText,Folder,Files,CalendarBlank,GearSix,CaretDown,WechatLogo,X
 import { api } from './api.js';
 import { getMaterialDirectoryStatus,getMaterialDirectorySummary,getRegisteredDirectoryName,localLibrarySupported,registerMaterialDirectory,requestMaterialDirectoryPermission,saveMaterialDirectorySummary,scanMaterialDirectory } from './localMaterialLibrary.js';
 import { Composer } from './components/Composer.jsx';
+import { CreationAccess } from './components/CreationAccess.jsx';
 import { ArticleEditor } from './components/ArticleEditor.jsx';
 import { ArticleImagePicker } from './components/ArticleImagePicker.jsx';
 import { ArticlePreview } from './components/ArticlePreview.jsx';
@@ -25,6 +26,7 @@ export function App(){
  const [editing,setEditing]=useState(null);
  const [replacingImage,setReplacingImage]=useState(null);
  const epoch=useRef(0);
+ const inviteAfterLogin=useRef(false);
  const currentWorkspace=useRef(null);
  currentWorkspace.current=boot?.user?.materialWorkspace||null;
  const localSyncRunning=useRef(new Set());
@@ -115,7 +117,7 @@ export function App(){
  async function syncLocalLibraryNow(){await syncLocalMaterials({manual:true});}
  function clearRecommendations(removeSelected=true){if(removeSelected&&automaticRecommendationIds.length)setSelected(ids=>ids.filter(id=>!automaticRecommendationIds.includes(id)));setAutomaticRecommendationIds([]);setRecommendations([]);setRecommendationPrompt('');setRecommendationScope('any');setRecommendationTopicPath([]);}
  function updatePrompt(value){if(recommendationPrompt&&value.trim()!==recommendationPrompt)clearRecommendations();setPrompt(value);}
- useEffect(()=>{startup??=bootstrap(true);startup.then(data=>{setBoot(data);setArticle(data.sampleArticle);setSelected(data.sampleMaterials.map(x=>x.id));if(data.user)refreshData().catch(e=>notify(e.message,'error'));}).catch(e=>{setStartError(e.message);setCloudLogin(e.code==='cloud_auth_required');});},[]);
+ useEffect(()=>{startup??=bootstrap(true);startup.then(data=>{setBoot(data);setLogin(!data.user||data.user.email==='demo@local.invalid');setArticle(data.sampleArticle);setSelected(data.sampleMaterials.map(x=>x.id));if(data.user)refreshData().catch(e=>notify(e.message,'error'));}).catch(e=>{setStartError(e.message);setCloudLogin(e.code==='cloud_auth_required');});},[]);
  async function connectCloudSite(event){
   event.preventDefault();setSiteConnecting(true);setStartError('');
   try{
@@ -126,11 +128,9 @@ export function App(){
   }catch(error){setStartError(error.message);setSiteConnecting(false);}
  }
  useEffect(()=>{const onPopState=()=>{setView(isMaterialPath()?'materials':'create');setMenu(false);setReader(false);};window.addEventListener('popstate',onPopState);return()=>window.removeEventListener('popstate',onPopState);},[]);
- useEffect(()=>{if(boot&&view==='materials'&&!boot.user)setLogin(true);},[boot,view]);
  useEffect(()=>{
   const match=window.location.pathname.match(/^\/drafts\/([0-9a-f-]{36})$/i);
-  if(!match||!boot)return;
-  if(!boot.user){setLogin(true);return;}
+  if(!match||!boot?.user)return;
   const draft=drafts.find(item=>item.id===match[1]);
   if(draft)openDraft(draft);
  },[boot?.user?.materialWorkspace,drafts]);
@@ -145,13 +145,15 @@ export function App(){
  },[boot?.user?.materialWorkspace,view,refreshData]);
  useEffect(()=>{if(!toast)return;const id=setTimeout(()=>setToast(null),7000);return()=>clearTimeout(id);},[toast]);
   function clearAccount(){epoch.current++;setEditing(null);setReplacingImage(null);setArticle(null);setMaterials([]);setDrafts([]);setSelected([]);setPrompt('');clearRecommendations(false);setBusy(false);setPicker(false);setRisks(false);setBoot(previous=>previous?{...previous,user:null}:previous);}
- async function refreshAccount(){clearAccount();const started=epoch.current,data=await bootstrap();if(started!==epoch.current)return;setBoot(data);setArticle(data.sampleArticle);setSelected(data.services.mode==='demo'?data.sampleMaterials.map(x=>x.id):[]);if(data.user)await refreshData();}
- async function refreshServices(){const started=epoch.current;try{const data=await bootstrap();if(started!==epoch.current)return;setBoot(data);notify('服务配置状态已刷新。');}catch(e){if(started===epoch.current)notify(e.message,'error');}}
+ async function refreshAccount(){clearAccount();const started=epoch.current,data=await bootstrap();if(started!==epoch.current)return;setBoot(data);if(!data.user)setLogin(true);setArticle(data.sampleArticle);setSelected(data.services.mode==='demo'?data.sampleMaterials.map(x=>x.id):[]);if(data.user)await refreshData();}
+ async function refreshServices(){const started=epoch.current;try{const data=await bootstrap();if(started!==epoch.current)return;setBoot(data);if(!data.user)setLogin(true);notify('服务配置状态已刷新。');}catch(e){if(started===epoch.current)notify(e.message,'error');}}
  const allMaterials=[...materials,...(boot?.services.mode==='demo'?boot.sampleMaterials:[])];
  function select(id){setSelected(ids=>ids.includes(id)?ids.filter(x=>x!==id):[...ids,id]);}
  function changeView(next){const pathname=next==='materials'?'/materials':'/';if(window.location.pathname!==pathname)window.history.pushState(null,'',pathname);setView(next);setMenu(false);setReader(false);setWorkspaceMenu(false);}
  function newArticle(){setReplacingImage(null);setArticle(null);setPrompt('');clearRecommendations();setSelected([]);setMobileTab('create');changeView('create');}
  function requireUser(){if(boot?.user)return true;setLogin(true);return false;}
+ function openInvites(){if(!boot?.user||boot.user.email==='demo@local.invalid'){inviteAfterLogin.current=true;setLogin(true);return;}setLibraryDialog('invite');}
+ async function finishLogin(){await refreshAccount();if(inviteAfterLogin.current){inviteAfterLogin.current=false;setLibraryDialog('invite');}}
  async function upload(file){if(!requireUser())return;const started=epoch.current;setBusy(true);try{const form=new FormData();form.append('file',file);const asset=await api('/materials',{method:'POST',body:form});if(started!==epoch.current)return;await refreshData();if(started!==epoch.current)return;setSelected(ids=>[...ids.filter(x=>!x.startsWith('sample-')),asset.id]);notify(asset.kind==='image'&&asset.classification?.status==='queued'?'上传成功，图片已保存，AI 将在后台给出分类建议。':asset.kind==='image'?'上传成功，图片已保存，分类信息可在素材库补充。':'上传成功，素材已加入本次创作。');}catch(e){if(started===epoch.current)notify(e.message,'error');}finally{if(started===epoch.current)setBusy(false);}}
  async function generate(){
   if(busy||!requireUser())return;
@@ -220,7 +222,8 @@ export function App(){
  const nav=[['create',FileText,'新建文章'],['materials',Folder,'素材库'],['drafts',Files,'草稿记录'],['inspiration',CalendarBlank,'灵感日历']];
  return <div className={`app-shell ${menu?'nav-open':''} ${reader?'reading':''}`}>
   <aside className="sidebar"><button className="brand" onClick={()=>changeView('create')}><Leaf size={34} weight="duotone"/><strong>内容工作台</strong></button><nav aria-label="主导航">{nav.map(([key,Icon,label])=><button className={view===key?'active':''} aria-current={view===key?'page':undefined} onClick={()=>{if(key==='create')newArticle();else if(requireUser())changeView(key);}} key={key}><Icon size={23}/><span>{label}</span>{key==='drafts'&&drafts.length>0&&<small>{drafts.length}</small>}</button>)}</nav><div className="sidebar-bottom"><span className="workspace-status"><i/>{isLocalPreview()&&['localhost','127.0.0.1'].includes(new URL(__MATERIAL_API_TARGET__).hostname)?'本机素材空间':boot.services.mode==='demo'?'共享演示空间':'创作工作空间'}</span><button className={view==='settings'?'active':''} onClick={()=>changeView('settings')}><GearSix size={24}/><span>设置</span></button></div></aside>
-  <div className="main-shell"><header className="topbar"><div className="topbar-left"><IconButton label="切换导航" onClick={()=>setMenu(!menu)}><List size={24}/></IconButton><span>{view==='create'?'创作工作台':nav.find(x=>x[0]===view)?.[2]||'工作空间设置'}</span></div><div className="topbar-right"><div className="workspace-picker"><button className="workspace-button" onClick={()=>setWorkspaceMenu(!workspaceMenu)} aria-expanded={workspaceMenu}>{boot.libraries?.libraries.find(item=>item.id===boot.libraries.activeId)?.name||'创作工作空间'}<CaretDown size={14}/></button>{workspaceMenu&&<div className="dropdown"><strong>{boot.user?.email==='demo@local.invalid'?'本地体验':boot.user?.email||'尚未登录'}</strong><p>图片与文档可通过邀请码共享；草稿和提醒归各自邮箱。</p>{boot.user?.email!=='demo@local.invalid'&&<button onClick={()=>{setLibraryDialog(true);setWorkspaceMenu(false);}}>管理素材库 / 邀请成员</button>}<button onClick={()=>{setLogin(true);setWorkspaceMenu(false);}}>邮箱登录 / 切换账号</button><button onClick={()=>changeView('settings')}>工作空间设置</button></div>}</div><span className="topbar-divider"/><button className="account-button" aria-label="公众号连接设置" onClick={()=>changeView('settings')}><WechatLogo size={23} weight="duotone"/><span>{boot.services.wechat?boot.services.accountName:'品牌公众号'}</span><CaretDown size={14}/></button></div></header>
+  <div className="main-shell"><header className="topbar"><div className="topbar-left"><IconButton label="切换导航" onClick={()=>setMenu(!menu)}><List size={24}/></IconButton><span>{view==='create'?'创作工作台':nav.find(x=>x[0]===view)?.[2]||'工作空间设置'}</span></div><div className="topbar-right"><div className="workspace-picker"><button className="workspace-button" onClick={()=>setWorkspaceMenu(!workspaceMenu)} aria-expanded={workspaceMenu}>{boot.libraries?.libraries.find(item=>item.id===boot.libraries.activeId)?.name||'创作工作空间'}<CaretDown size={14}/></button>{workspaceMenu&&<div className="dropdown"><strong>{boot.user?.email==='demo@local.invalid'?'本地体验':boot.user?.email||'尚未登录'}</strong><p>图片与文档可通过邀请码共享；草稿和提醒归各自邮箱。</p>{boot.user?.email!=='demo@local.invalid'&&<button onClick={()=>{setLibraryDialog(true);setWorkspaceMenu(false);}}>管理素材库 / 邀请成员</button>}<button onClick={()=>{setLogin(true);setWorkspaceMenu(false);}}>登录 / 切换账号</button><button onClick={()=>changeView('settings')}>工作空间设置</button></div>}</div><span className="topbar-divider"/><button className="account-button" aria-label="公众号连接设置" onClick={()=>changeView('settings')}><WechatLogo size={23} weight="duotone"/><span>{boot.services.wechat?boot.services.accountName:'品牌公众号'}</span><CaretDown size={14}/></button></div></header>
+  {view==='create'&&<CreationAccess user={boot.user} onLogin={()=>{inviteAfterLogin.current=false;setLogin(true);}} onInvite={openInvites}/>}
   {view==='create'&&<><div className="mobile-tabs"><button className={mobileTab==='create'?'active':''} onClick={()=>setMobileTab('create')}>对话创作</button><button className={mobileTab==='preview'?'active':''} onClick={()=>setMobileTab('preview')}>成品预览</button></div><main className={`creation-grid mobile-${mobileTab}`}><Composer article={article} materials={allMaterials} selected={selected} prompt={prompt} setPrompt={updatePrompt} onSend={generate} onUpload={upload} onPick={()=>{if(requireUser())setPicker(true);}} onRemove={select} busy={busy} services={boot.services} useTrends={useTrends} setUseTrends={setUseTrends} onRisks={()=>setRisks(true)} recommendations={recommendations} recommendationPrompt={recommendationPrompt} recommendationScope={recommendationScope} recommendationTopicPath={recommendationTopicPath}/><ArticlePreview article={article} materials={allMaterials} autoSync={autoSync} setAutoSync={setAutoSync} services={boot.services} onGenerate={generate} onSave={save} onExport={exportArticle} onSettings={()=>changeView('settings')} onSync={sync} onEdit={editArticle} onReplaceImage={replaceImage} busy={busy} reader={reader} onReader={()=>setReader(!reader)}/></main></>}
   {view==='materials'&&<MaterialLibrary key={epoch.current} materials={allMaterials} selected={selected} onSelect={select} onRefresh={refreshData} notify={notify} services={boot.services} onSettings={()=>changeView('settings')} localLibrary={localLibrary} onRegisterLocalDirectory={registerLocalLibrary} onReauthorizeLocalDirectory={reauthorizeLocalLibrary} onSyncLocalMaterials={syncLocalLibraryNow}/>}
   {view==='drafts'&&<DraftHistory drafts={drafts} onOpen={openDraft} onDelete={deleteDraft} onNew={newArticle}/>}
@@ -231,8 +234,8 @@ export function App(){
    {replacingImage&&<ArticleImagePicker key={`${replacingImage.article.id}:${replacingImage.slot.slot}:${replacingImage.slot.sectionIndex??''}`} article={replacingImage.article} slot={replacingImage.slot} onClose={()=>setReplacingImage(null)} onSave={saveReplacement}/>}
    {picker&&<Modal title="为这篇文章选择素材" onClose={()=>setPicker(false)} wide><MaterialLibrary picker materials={allMaterials} selected={selected} onSelect={select} onRefresh={refreshData} notify={notify} services={boot.services} onDone={()=>setPicker(false)}/></Modal>}
   {risks&&<Modal title="内容与宣传风险检查" onClose={()=>setRisks(false)}><p className="helper">检查是辅助工具。请结合行业要求与真实资料，核实最终内容。</p><div className="risk-list">{article?.risks?.length?article.risks.map((r,i)=><div className="risk-item" key={i}><span className={`badge ${r.level==='high'?'amber':''}`}>{r.level==='high'?'优先处理':'需要核实'} · {r.location}</span><h3>{r.text}</h3><p>{r.message}</p>{r.suggestion&&<p className="suggestion">建议：{r.suggestion}</p>}</div>):<div className="empty-state compact"><CheckCircle size={38}/><h3>未发现规则命中的明显风险</h3><p>这不代表内容已获法律审核，仍需核对产品描述与数据依据。</p></div>}</div><button className="primary full-width" onClick={()=>{setRisks(false);setMobileTab('create');document.querySelector('textarea[aria-label="创作需求"]')?.focus();}}>返回调整文章</button></Modal>}
-  {libraryDialog&&<MaterialLibraries onClose={()=>setLibraryDialog(false)} onChanged={refreshAccount} notify={notify}/>}
-  {login&&<LoginModal services={boot.services} onClose={()=>setLogin(false)} onLoggedIn={refreshAccount} notify={notify}/>}
+  {libraryDialog&&<MaterialLibraries focusInvite={libraryDialog==='invite'} onClose={()=>setLibraryDialog(false)} onChanged={refreshAccount} notify={notify}/>}
+  {login&&<LoginModal services={boot.services} onClose={()=>{inviteAfterLogin.current=false;setLogin(false);}} onLoggedIn={finishLogin} notify={notify}/>}
   {toast&&<div className={`toast ${toast.type}`} role={toast.type==='error'?'alert':'status'}>{toast.type==='error'?<WarningCircle size={23}/>:<CheckCircle size={23}/>}<span>{toast.message}</span><IconButton label="关闭提示" onClick={()=>setToast(null)}><X size={17}/></IconButton></div>}
  </div>;
 }

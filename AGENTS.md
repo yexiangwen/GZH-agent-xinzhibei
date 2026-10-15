@@ -89,3 +89,21 @@ Allow users to replace an existing cover or body image directly from the article
 ## Creation UI visual alignment · 2026-10-12
 
 The first UI refinement pass unifies the existing 新建文章 screen, using its current green style as the visual reference. Align conversation content and input gutters, use a consistent responsive type and spacing scale, and align the input/publish action areas and button sizes. Keep existing article, material, editing, image replacement and sync behavior. Preserve all referenced-material cards on narrow desktop screens; let toolbars wrap on small phones without horizontal overflow. Scope these styles to article creation so the material library and other pages retain their current layout.
+
+## Login UI · 2026-10-13
+
+Use a shadcn-inspired restrained card and muted backdrop for login, adapted to the existing green brand rather than copied wholesale. Keep the existing email OTP behavior and its server calls intact. For now, present only email verification login; do not show a phone-login entry or any SMS configuration until a compliant sender and product decision are in place. Keep the login design scoped to the auth dialog and responsive on phones.
+
+## Material library folders · 2026-10-13
+
+Use independent green desktop folder icons with centered names and counts, inspired by the supplied operating-system folder reference. The user explicitly prefers a desktop file-manager layout over category cards. The default library view shows image/document/terminology folders; opening a folder shows its contents, with larger image thumbnails and file icons for documents. Search, active filters and bulk management can show all relevant materials in separate type sections. Category folders filter the current library without moving stored files. Preserve the compact material picker and existing upload, image-time, AI search and bulk-selection controls. Add restrained hover feedback and honor reduced-motion preferences.
+
+## Login entry and code lifetime · 2026-10-13
+
+Automatically open the email-login dialog after startup for unsigned users, including the local demo account. Preserve valid verified-email sessions so signed-in users enter the workspace directly. Email login codes expire after exactly one minute on the server; show the remaining time and keep resend disabled until the cooldown ends. Include an obvious “重新发送” action and a missed-mail hint in the login panel. Update email copy alongside the UI, clear the entered code after a new request, and keep the existing seven-day session lifetime and developer-only SMTP setup.
+
+On 新建文章, show 登录 and 邀请码 as a prominent pair of equal-sized adjacent buttons above the creation panes, outside the scrolling conversation. Keep both visible on phones. Verified accounts show a signed-in/switch-account label. The invitation button opens the existing material-library invite/join flow with the join field first; unsigned and demo users authenticate by email first, then continue to that dialog. Cancelling login cancels that pending continuation. Do not generate invitations or join a library merely by opening the dialog.
+
+## Tencent update packaging · 2026-10-15
+
+The more recent handoff and terminal screenshots identify the current application as Docker under `/home/ubuntu/GZH-agent-xinzhibei/deploy/tencent`, commonly `tencent-app-1` with host port 4175 and the existing material data volume. Treat the earlier `/opt/gzh-agent-5bd2a1a` systemd record as historical and confirm the current directory/container before updating. For the UI release, provide the source from merged main and preserve server `.env`, Caddyfile, Compose/override files, session secret and persistent data. Keep credentials and local data out of release ZIPs; publishing Git commits is separate from the user's manual deployment.

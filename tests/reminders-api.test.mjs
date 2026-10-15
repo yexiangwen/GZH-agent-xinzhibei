@@ -46,8 +46,8 @@ test('email decision GET is read-only and POST records one choice for the signed
 
 test('approved reminder drafts from matching materials in its own workspace only', async () => {
   const store = createStore(':memory:'), sent = [], selected = [];
-  store.db.prepare('INSERT INTO users VALUES (?, ?)').run('owner@example.com', 'workspace-a');
-  store.db.prepare('INSERT INTO users VALUES (?, ?)').run('other@example.com', 'workspace-b');
+  store.db.prepare('INSERT INTO users(email,workspace) VALUES (?, ?)').run('owner@example.com', 'workspace-a');
+  store.db.prepare('INSERT INTO users(email,workspace) VALUES (?, ?)').run('other@example.com', 'workspace-b');
   store.put('material', 'own-doc', 'workspace-a', { kind: 'document', name: '国庆活动安排', text: '活动时间：2026年10月1日；地点：校园。', status: 'ready' });
   store.put('material', 'other-doc', 'workspace-b', { kind: 'document', name: '国庆活动安排', text: '其他团队资料', status: 'ready' });
   const app = createApp({ mode: 'live', secret: 'x'.repeat(40), origin: 'https://example.com', aiKey: 'test', aiBase: 'https://example.com/v1', aiModel: 'mock', mail: { read: () => ({ configured: true }), sendMessage: async message => sent.push(message) }, reminderClock: () => new Date('2026-09-24T02:00:00Z'), articleGenerator: async (_model, input) => {

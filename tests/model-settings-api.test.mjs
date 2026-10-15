@@ -22,7 +22,7 @@ test('model settings require authentication, isolate workspaces and update servi
  assert.equal((await f.request('/model-settings/providers/nope','PUT',{...input,revision:result.data.revision})).status,422);
  result=await f.request('/model-settings/active','PUT',{provider:'glm',revision:result.data.revision});assert.equal(result.status,200);
  const services=(await f.request('/bootstrap')).data.services;assert.equal(services.ai,true);assert.equal(services.provider,'glm');assert.equal(services.model,'test-model');
- f.store.db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(createHmac('sha256','test').update('other-token').digest('hex'),'other@example.com','other-workspace',Date.now()+60000);
+ f.store.db.prepare('INSERT INTO sessions(hash,email,workspace,expires) VALUES(?,?,?,?)').run(createHmac('sha256','test').update('other-token').digest('hex'),'other@example.com','other-workspace',Date.now()+60000);
  assert.equal((await f.request('/model-settings','GET',null,'studio_session=other-token')).data.providers.glm.keyConfigured,false);
  result=await f.request('/model-settings/providers/glm/key','DELETE',{revision:result.data.revision});assert.equal(result.status,200);assert.equal((await f.request('/bootstrap')).data.services.ai,false);
  }finally{await f.close();}

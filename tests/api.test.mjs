@@ -20,6 +20,17 @@ test('live mode protects private APIs and disables demo entry',async()=>{
  assert.equal((await fetch(f.url+'/api/auth/code',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'a@example.com'})})).status,503);
  }finally{await f.close();}
 });
+test('email-only authentication does not expose SMS service state or routes',async()=>{
+ const store=createStore(':memory:');
+ const app=createApp({mode:'demo',secret:'x'.repeat(40),origin:'http://127.0.0.1'},store);
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const url=`http://127.0.0.1:${server.address().port}`;
+ try{
+  const bootstrap=await fetch(url+'/api/bootstrap');const data=await bootstrap.json();assert.equal(Object.hasOwn(data.services,'sms'),false);
+  const login=await fetch(url+'/api/auth/demo',{method:'POST'});const cookie=login.headers.get('set-cookie').split(';')[0];
+  assert.equal((await fetch(url+'/api/auth/phone/code',{method:'POST',headers:{cookie}})).status,404);
+  assert.equal((await fetch(url+'/api/auth/phone/verify',{method:'POST',headers:{cookie}})).status,404);
+ }finally{await new Promise(r=>server.close(r));store.close();}
+});
 test('demo can persist uploaded material, generate local draft, and never claims WeChat success',async()=>{
  const f=await fixture();try{
  const login=await fetch(f.url+'/api/auth/demo',{method:'POST'}),cookie=login.headers.get('set-cookie').split(';')[0];

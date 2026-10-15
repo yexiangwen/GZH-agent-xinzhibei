@@ -22,7 +22,7 @@ export function createMailSettings(store,config,transport=nodemailer.createTrans
    store.put('mail-settings','smtp','server',{host,port,user,from,password:password?encrypt(password):retained,tested:false});return read();
   },
   async test(){const {mail}=await client();try{await mail.verify();}catch{throw new AppError('SMTP 连接失败，请检查服务器、端口、账号及授权码。',502);}finally{mail.close?.();}const s=load();if(s)store.put('mail-settings','smtp','server',{...s,tested:true});return read();},
-  async send(email,code){const {s,mail}=await client();try{await mail.sendMail({from:s.from,to:email,subject:'内容工作台 · 登录验证码',text:`你的登录验证码是 ${code}，10 分钟内有效。如非本人操作，请忽略此邮件。`});}finally{mail.close?.();}},
+  async send(email,code){const {s,mail}=await client();try{await mail.sendMail({from:s.from,to:email,subject:'内容工作台 · 登录验证码',text:`你的登录验证码是 ${code}，1 分钟内有效。如未及时收到或验证码已过期，请返回登录页面重新发送；重新发送后，请使用最新一封邮件中的验证码。如非本人操作，请忽略此邮件。`});}finally{mail.close?.();}},
   async sendMessage({to,subject,text,html}){const {s,mail}=await client();try{await mail.sendMail({from:s.from,to,subject,text,html});}finally{mail.close?.();}}
  };
 }
