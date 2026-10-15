@@ -8,6 +8,7 @@ const schema=z.object({
   coverAssetId:z.string().nullable().default(null),
   sections:z.array(z.object({heading:z.string().max(80).default(''),text:z.string().trim().min(1).max(6000),imageId:z.string().nullable().default(null)})).min(1).max(20),
   missingFacts:z.array(z.string().max(200)).max(30).default([]), sources:z.array(z.string()).max(30).default([]),
+  reviewNotes:z.array(z.string().trim().min(1).max(300)).max(30).default([]),
 });
 export function parseArticle(input,assets=[]) {
   const parsed=schema.safeParse(input);
@@ -28,7 +29,8 @@ export function inspectArticle(a) {
     const matches=[...new Set(text.match(rule.pattern)||[])];
     for(const match of matches) risks.push({code:rule.code,level:rule.level,text:match,location,message:rule.message,suggestion:rule.suggestion});
   }
-  for(const fact of a.missingFacts||[]) risks.push({code:'missing-fact',level:'high',text:fact,location:'必要信息',message:'资料中缺少此信息，补充后再同步。',suggestion:'在素材说明中补充可靠信息并重新生成。'});
+  for(const fact of a.missingFacts||[]) risks.push({code:'missing-fact',level:'high',text:fact,location:'待审核',message:'此项必要信息尚未核实，请补充用户上传的可靠资料后再同步。',suggestion:'补充资料后重新生成，核对正文与资料是否一致。'});
+  for(const note of a.reviewNotes||[]) risks.push({code:'review-note',level:'medium',text:note,location:'待审核',message:'这是写作过程中的核查事项，不属于发布正文，也不代表已经审核通过。',suggestion:'确认是否需要补充资料；涉及未证实的结论时，请先删除或修正文稿。'});
   return risks;
 }
 export const escapeHtml=(s='')=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

@@ -25,6 +25,7 @@ import { placeArticleImages } from './articleImageLayout.mjs';
 import { smartSearchMaterials } from './materialSearch.mjs';
 import { imageQuantity } from '../src/imageSelection.js';
 import { mountArticleImageReplacement } from './articleImageReplacement.mjs';
+import { mountArticleOnlineImageRoutes,createLibraryLock } from './articleOnlineImageRoutes.mjs';
 
 const normalizeTopicPath=value=>Array.isArray(value)
   ? value.filter(x=>typeof x==='string').map(x=>x.normalize('NFC').trim().slice(0,80)).filter(Boolean).slice(0,4)
@@ -59,6 +60,7 @@ export function createApp(config,store){
  if(config.trustProxy)app.set('trust proxy','loopback');
  const storage=config.storage||createLocalMaterialStorage(config.uploadDir);
  const fingerprintCache=new Map();
+ const withMaterialLock=createLibraryLock();
  const materialStore=config.materialStore||createSqliteMaterialRepository(store);
  const modelSettings=createModelSettings(store,config);
  const libraries=createMaterialLibraries(store);
@@ -157,11 +159,13 @@ export function createApp(config,store){
  app.post('/api/materials',upload.single('file'),async(req,res)=>{
   if(!req.file)throw new AppError('请选择素材文件。');
   auth.limit(`upload:${req.user.materialWorkspace}`,220,3600000);
+  return withMaterialLock(req.user.materialWorkspace,async()=>{
   assertCapacity(await materialsFor(req.user.materialWorkspace),req.file.size);
   const asset=await processUploadedMaterial(req);
   await persistMaterial(asset,req.user.materialWorkspace);
   res.status(201).json(publicAsset(asset));
   classifier.enqueue(req.user.materialWorkspace,asset.id);
+  });
  });
  app.post('/api/materials/local-sync',upload.single('file'),async(req,res)=>{
   if(!req.file)throw new AppError('请选择本地图片。');
@@ -171,6 +175,7 @@ export function createApp(config,store){
   const ext=path.extname(req.file.originalname).toLowerCase();
   if(!['.jpg','.jpeg','.png','.webp'].includes(ext))throw new AppError('本地素材库只收录 JPG、PNG 和 WebP 图片。',415);
   auth.limit(`local-sync:${req.user.materialWorkspace}`,220,3600000);
+  return withMaterialLock(req.user.materialWorkspace,async()=>{
   const workspace=req.user.materialWorkspace,current=await materialsFor(workspace),existing=current.find(asset=>asset.sourceKey===sourceKey);
   const contentHash=createHash('sha256').update(req.file.buffer).digest('hex');
   if(existing?.contentHash===contentHash)return res.json({status:'unchanged',asset:publicAsset(existing)});
@@ -198,6 +203,7 @@ export function createApp(config,store){
   }
   res.status(resultStatus==='created'?201:200).json({status:resultStatus,asset:publicAsset(asset)});
   classifier.enqueue(workspace,asset.id);
+  });
  });
  app.get('/api/materials/:id/file',async(req,res)=>{
   const a=await materialStore.get(req.params.id,req.user.materialWorkspace);if(!a)throw new AppError('素材不存在。',404);
@@ -272,6 +278,7 @@ export function createApp(config,store){
  });
  app.get('/api/drafts',(req,res)=>res.json(store.list('draft',req.user.workspace)));
  mountArticleImageReplacement(app,{store,materialStore,storage,libraries,config,cache:fingerprintCache,publicAsset});
+ const onlineImages=mountArticleOnlineImageRoutes(app,{store,materialStore,storage,libraries,auth,config,cache:fingerprintCache,publicAsset,classifier,visionAvailable,assertCapacity,withMaterialLock});
  app.post('/api/drafts/sample',(req,res)=>{
   if(config.mode!=='demo')throw new AppError('示例模式未开放。',404);
   const id=randomUUID(),draft={...sampleArticle,id,status:'local',createdAt:new Date().toISOString()};store.put('draft',id,req.user.workspace,draft);res.status(201).json(draft);
@@ -394,19 +401,19 @@ export function createApp(config,store){
   if(req.body.previousId&&!previous)throw new AppError('原文章不存在。',404);
   auth.limit(`generate:${workspace}`,30,3600000);generating.add(workspace);
   try{
-    const trends=inspiration.status();
     let imageReview={status:'metadata',reviewedCount:0};
     if(!demo){
      const enriched=await enrichStoredImages(assets,storage,fingerprintCache);
      imageReview=await reviewArticleImages(snapshot,{prompt,assets:enriched,storage});
      assets.splice(0,assets.length,...imageReview.assets);
     }
-    const generated=demo?demoArticle(prompt,assets,previous):await generateArticle(snapshot,{prompt,assets,previous,season:seasonAt(),trends:req.body.useTrends&&!trends.stale?trends.items:[]});
+    const generated=demo?demoArticle(prompt,assets,previous):await generateArticle(snapshot,{prompt,assets,previous,season:req.body.useTrends?seasonAt():null,useOnlineImages:req.body.useOnlineImages===true});
     const matchedImages=matchedTopicPath?assets.filter(a=>a.kind==='image'&&topicContains(a,matchedTopicPath)):[];
     placeArticleImages(generated,assets.filter(a=>a.kind==='image'),{fillMissing:matchedImages.length>0,maxCount:imageQuantity(prompt).count});
     if(imageSelection)imageSelection.placedCount=new Set([generated.coverAssetId,...generated.sections.map(s=>s.imageId)].filter(Boolean)).size;
     const id=randomUUID();let draft=store.put('draft',id,workspace,{...generated,id,prompt,demo,status:'local',materialWorkspace,matchedTopicPath,imageSelection,imageReview:{status:imageReview.status,reviewedCount:imageReview.reviewedCount},risks:inspectArticle(generated),sourceSnapshots:assets.map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||'',visibleEvidence:a.articleVision||null})),createdAt:new Date().toISOString(),parentId:previous?.id||null});
-    if(req.body.autoSync&&!demo&&!matchedImages.length){try{draft=await sync(req.user,id);}catch(error){draft={...store.get('draft',id,workspace),syncError:error.message};store.put('draft',id,workspace,draft);}}
+    if(!demo)draft=await onlineImages.supplement(req,res,draft,snapshot,assets,req.body.useOnlineImages===true);
+    if(req.body.autoSync&&!demo&&!matchedImages.length&&!req.body.useOnlineImages){try{draft=await sync(req.user,id);}catch(error){draft={...store.get('draft',id,workspace),syncError:error.message};store.put('draft',id,workspace,draft);}}
     res.status(201).json(draft);
   }finally{generating.delete(workspace);}
  });

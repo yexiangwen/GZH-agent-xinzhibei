@@ -2,10 +2,12 @@ import { useEffect,useRef,useState } from 'react';
 import { CheckCircle,MagnifyingGlass } from '@phosphor-icons/react';
 import { api } from '../api.js';
 import { Modal,Busy } from './Shared.jsx';
+import { OnlineArticleImages } from './OnlineArticleImages.jsx';
 
 export function ArticleImagePicker({article,slot,onSave,onClose}){
  const [query,setQuery]=useState(''),[result,setResult]=useState(null),[chosen,setChosen]=useState(null),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[error,setError]=useState(''),[retry,setRetry]=useState(0);
  const sequence=useRef(0),mounted=useRef(true);
+ const [mode,setMode]=useState('library');
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;sequence.current++;};},[]);
  const params=new URLSearchParams({slot:slot.slot,...(slot.slot==='section'?{sectionIndex:slot.sectionIndex}:{}),q:query});
  async function load(offset=0){
@@ -18,7 +20,7 @@ export function ArticleImagePicker({article,slot,onSave,onClose}){
   }catch(e){if(mounted.current&&ticket===sequence.current)setError(e.message);}
   finally{if(mounted.current&&ticket===sequence.current)setLoading(false);}
  }
- useEffect(()=>{setResult(null);setChosen(null);setError('');setLoading(true);sequence.current++;const timer=setTimeout(()=>load(),250);return()=>{clearTimeout(timer);sequence.current++;};},[query,retry]);
+ useEffect(()=>{setResult(null);setChosen(null);setError('');setLoading(mode==='library');sequence.current++;if(mode!=='library')return;const timer=setTimeout(()=>load(),250);return()=>{clearTimeout(timer);sequence.current++;};},[query,retry,mode]);
  async function submit(){
   if(!chosen||saving||loading)return;
   setSaving(true);setError('');
@@ -28,7 +30,8 @@ export function ArticleImagePicker({article,slot,onSave,onClose}){
  }
  const title=slot.slot==='cover'?'更换封面图片':`更换第 ${slot.sectionIndex+1} 节配图`;
  return <Modal title={title} wide onClose={()=>{if(!saving)onClose();}}>
-  <div className="image-picker">
+  <div className="online-image-tabs" role="group" aria-label="配图来源"><button className={mode==='library'?'selected':''} onClick={()=>setMode('library')} disabled={saving}>素材库</button><button className={mode==='online'?'selected':''} onClick={()=>setMode('online')} disabled={saving}>联网配图</button></div>
+  {mode==='online'?<OnlineArticleImages article={article} slot={slot} onSave={onSave} onClose={onClose} onBusyChange={setSaving}/>:<div className="image-picker">
    <p className="helper">只替换这一处配图，正文保持原样。请核对图片与这一段的内容是否相符。</p>
    {article.status==='synced'&&<p className="notice">更换后另存为本地草稿，微信中的原草稿保留。</p>}
    <label className="image-picker-search"><MagnifyingGlass size={20}/><input aria-label="搜索替换图片" placeholder="搜索专题、标签或画面描述" value={query} onChange={e=>setQuery(e.target.value)} disabled={saving}/></label>
@@ -46,6 +49,6 @@ export function ArticleImagePicker({article,slot,onSave,onClose}){
    </div>
    {chosen&&<p className="helper">已选：{chosen.name}{chosen.capturedAt?` · 图片时间 ${chosen.capturedAt}`:' · 图片时间未确认'}</p>}
    <div className="modal-footer image-picker-footer"><button className="secondary" onClick={onClose} disabled={saving}>取消</button><button className="primary" onClick={submit} disabled={!chosen||saving||loading||!!error}>{saving?<Busy text="正在保存…"/>:'确认换图'}</button></div>
-  </div>
+  </div>}
  </Modal>;
 }

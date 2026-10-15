@@ -20,7 +20,7 @@ export function articleImageCandidates(prompt,materials,currentYear=Number(new I
  const request=String(prompt||'').normalize('NFKC').toLowerCase();
  const matchingRequest=matchText(request);
  if(!imageQuantity(prompt).count)return {candidates:[],scope:'any',topicPath:null};
- const images=materials.filter(a=>a.kind==='image');
+ const images=materials.filter(a=>a.kind==='image'&&a.provenance?.usageRole!=='illustration');
  const paths=[...new Map(images.map(topic).filter(p=>p.length).map(p=>[JSON.stringify(p),p])).values()];
  const matches=paths.flatMap(path=>path.map((part,index)=>({path:path.slice(0,index+1),part,index,match:topicMatch(part,matchingRequest)})))
   .filter(({match})=>match);

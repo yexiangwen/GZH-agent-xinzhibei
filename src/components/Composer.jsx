@@ -3,9 +3,10 @@ import { User,Robot,Paperclip,Image as ImageIcon,ArrowUp,Plus,X,WarningCircle,Ar
 import { IconButton,AssetIcon,Busy } from './Shared.jsx';
 import { fileSize } from '../api.js';
 
-export function Composer({article,materials,selected,prompt,setPrompt,onSend,onUpload,onPick,onRemove,busy,services,useTrends,setUseTrends,onRisks,recommendations=[],recommendationPrompt='',recommendationScope='any',recommendationTopicPath=[]}){
+export function Composer({article,materials,selected,prompt,setPrompt,onSend,onUpload,onPick,onRemove,busy,services,useTrends,setUseTrends,useOnlineImages,setUseOnlineImages,onRisks,recommendations=[],recommendationPrompt='',recommendationScope='any',recommendationTopicPath=[]}){
  const input=useRef(null),assets=materials.filter(x=>selected.includes(x.id));
  const isSample=article?.status==='sample';
+ const pendingReview=article?.risks?.filter(r=>['missing-fact','review-note'].includes(r.code)).length||0;
  const cited=materials.filter(x=>article?.sources?.includes(x.id));
  return <section className="composer-pane" aria-label="对话创作">
   <div className="conversation-scroll">
@@ -18,16 +19,17 @@ export function Composer({article,materials,selected,prompt,setPrompt,onSend,onU
    <div className="source-grid">{cited.slice(0,2).map(a=><button className="source-item" onClick={onPick} key={a.id}><AssetIcon asset={a}/><span>{a.name}<small>{a.sample?'示例素材':a.kind==='image'?'文章配图':'已引用资料'}</small></span></button>)}</div>
    {cited.length===0&&<button className="add-source" onClick={onPick}><Plus size={17}/>从素材库选择资料</button>}
    </div></div>
-   <button className={`risk-summary ${article.risks?.some(r=>r.level==='high')?'high':''}`} onClick={onRisks}><WarningCircle size={24} weight="fill"/><span><strong>{article.risks?.length?`风险检查：${isSample?'宣传依据待核对':`${article.risks.length} 项需要关注`}`:'内容检查：请核实事实与宣传依据'}</strong><small>{isSample?'实际产品描述需与官方资料逐一核对，确保表述准确。':'检查提供修改参考，最终内容仍需结合实际情况核实。'}</small></span><ArrowRight size={16}/></button>
+   <button className={`risk-summary ${article.risks?.some(r=>r.level==='high')?'high':''}`} onClick={onRisks}><WarningCircle size={24} weight="fill"/><span><strong>{pendingReview?`待审核：${pendingReview} 项信息需核对`:article.risks?.length?`风险检查：${isSample?'宣传依据待核对':`${article.risks.length} 项需要关注`}`:'内容检查：请核实事实与宣传依据'}</strong><small>{pendingReview?'核查事项单独保留，不会写入发布正文。点击查看并结合上传资料核实。':isSample?'实际产品描述需与官方资料逐一核对，确保表述准确。':'检查提供修改参考，最终内容仍需结合实际情况核实。'}</small></span><ArrowRight size={16}/></button>
    </>}
    {!article&&<div className="welcome-start"><Leaf size={36} weight="duotone"/><h2>每一篇好内容，<br/>都从一个想法开始。</h2><p>上传素材，描述你想表达的内容。</p><button className="secondary" onClick={onPick}><Plus size={17}/>选择创作素材</button></div>}
   </div>
   <div className="composer-footer"><form className="composer-input" onSubmit={e=>{e.preventDefault();onSend();}}>
+   <label className="online-images-toggle"><input type="checkbox" checked={!!useOnlineImages} onChange={e=>setUseOnlineImages(e.target.checked)} disabled={busy}/><span>联网补图<small>仅补充节日等视觉元素，事实来自你的资料</small></span></label>
    <textarea aria-label="创作需求" value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={article?'继续描述你想调整的内容…':'例如：根据产品说明，写一篇自然、有温度的新品介绍…'} maxLength={6000} disabled={busy} onKeyDown={e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();onSend();}}}/>
    {recommendationPrompt&&recommendationPrompt===prompt.trim()&&<div className="asset-recommendations"><div className="asset-recommendations-heading"><div><strong><ImageIcon size={17}/>AI 配图建议</strong><span>{recommendationTopicPath.join(' / ')} · {recommendationScope==='history'?'较早时间':recommendationScope==='latest'?'最新时间':'相关素材'}</span></div><button type="button" className="text-button" onClick={onPick}>调整素材 <Plus size={13}/></button></div>{recommendations.length?<div className="asset-recommendation-list">{recommendations.map(asset=><div className={`asset-recommendation ${selected.includes(asset.id)?'selected':''}`} key={asset.id}><img src={asset.url} alt=""/><div><strong>{asset.name}</strong><small>{[asset.classification?.topicPath?.join(' / '),asset.capturedAt&&`图片时间 ${asset.capturedAt}`,asset.classification?.eventDate&&`活动 ${asset.classification.eventDate}`].filter(Boolean).join(' · ')}</small></div><button type="button" aria-label={`${selected.includes(asset.id)?'移除':'添加'}推荐素材 ${asset.name}`} onClick={()=>onRemove(asset.id)}>{selected.includes(asset.id)?<Check size={17}/>:<Plus size={17}/>}</button></div>)}</div>:<p className="asset-recommendation-empty">没有找到符合此专题和时间范围的已归档图片。可调整专题、年份，或手动选择素材。</p>}</div>}
-   <div className="composer-actions"><div><IconButton label="上传图片" onClick={()=>{input.current.accept='.jpg,.jpeg,.png,.webp';input.current.click();}} disabled={busy}><ImageIcon size={22}/></IconButton><IconButton label="上传素材" onClick={()=>{input.current.accept='.jpg,.jpeg,.png,.webp,.txt,.md,.pdf,.docx';input.current.click();}} disabled={busy}><Paperclip size={23}/></IconButton><button className={`trend-pill ${useTrends?'selected':''}`} type="button" onClick={()=>setUseTrends(!useTrends)} title={services.search?'结合已采集的热点':'搜索服务未连接，暂只使用节气信息'}><Leaf size={14}/>{useTrends?'结合节气灵感':'节气灵感'}</button></div><button className="send-button" aria-label="生成文章并匹配专题素材" title="生成文章并匹配专题素材" disabled={busy||!prompt.trim()} type="submit">{busy?<Busy text=""/>:<ArrowUp size={24}/>}</button></div>
+   <div className="composer-actions"><div><IconButton label="上传图片" onClick={()=>{input.current.accept='.jpg,.jpeg,.png,.webp';input.current.click();}} disabled={busy}><ImageIcon size={22}/></IconButton><IconButton label="上传素材" onClick={()=>{input.current.accept='.jpg,.jpeg,.png,.webp,.txt,.md,.pdf,.docx';input.current.click();}} disabled={busy}><Paperclip size={23}/></IconButton><button className={`trend-pill ${useTrends?'selected':''}`} type="button" onClick={()=>setUseTrends(!useTrends)} title="加入节日和节气表达灵感，不联网补充产品或活动事实"><Leaf size={14}/>{useTrends?'结合节气灵感':'节气灵感'}</button></div><button className="send-button" aria-label="生成文章并匹配专题素材" title="生成文章并匹配专题素材" disabled={busy||!prompt.trim()} type="submit">{busy?<Busy text=""/>:<ArrowUp size={24}/>}</button></div>
    <input className="visually-hidden" type="file" ref={input} onChange={e=>{if(e.target.files[0])onUpload(e.target.files[0]);e.target.value='';}}/>
-   {busy&&<div className="generation-state" role="status"><Busy text="正在整理素材与生成文章，请稍候…"/></div>}
+   {busy&&<div className="generation-state" role="status"><Busy text={useOnlineImages?'正在整理资料、生成文章并匹配正文配图…':'正在整理素材与生成文章，请稍候…'}/></div>}
   </form></div>
  </section>;
 }

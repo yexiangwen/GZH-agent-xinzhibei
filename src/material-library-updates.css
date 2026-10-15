@@ -157,6 +157,25 @@
 .material-search-status{font-size:12px;color:var(--muted,#68746b);line-height:1.7;margin:8px 0 14px;overflow-wrap:anywhere;}
 .material-search-status .text-button{margin-left:12px;}
 .preview-image-plan{font-size:12px;line-height:1.6;margin:0;padding:8px 18px;background:#f4f7f3;color:#56705b;}
+.online-images-toggle{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--green);padding:0 0 10px;cursor:pointer;}
+.online-images-toggle input{accent-color:var(--green);width:16px;height:16px;flex:none;}
+.online-images-toggle span{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.online-images-toggle small{color:var(--muted);font-size:11px;}
+.online-image-tabs{display:flex;gap:8px;padding:0 0 18px;}
+.online-image-tabs button{padding:9px 16px;border:1px solid var(--line);border-radius:8px;background:white;color:var(--green);font-size:14px;}
+.online-image-tabs button.selected{background:#e9f1e9;border-color:#9db39f;}
+.online-image-search{display:flex;gap:10px;margin:16px 0;}
+.online-image-search input{min-width:0;flex:1;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:14px;}
+.online-image-search button{flex:none;}
+.online-image-choice{display:block;width:100%;padding:0;border:0;background:white;text-align:left;}
+.online-image-choice img{width:100%;height:145px;object-fit:cover;display:block;}
+.online-image-choice strong{display:block;padding:10px;font-size:13px;overflow-wrap:anywhere;font-weight:500;}
+.online-image-credit{display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;padding:0 10px 10px;font-size:11px;color:var(--muted);}
+.online-image-credit a,.article-image-credit a{color:var(--green);text-decoration:underline;}
+.article-content .article-image-credit,.article-image-credit{margin:6px 0 12px;font-size:11px;line-height:1.5;color:#738476;}
+.article-empty-image-slot{display:flex;align-items:center;gap:10px;padding:12px 16px;background:#f6f8f5;border-radius:8px;margin:18px 0;color:#7b897a;font-size:12px;}
+.article-empty-image-slot .article-replace-image{position:static;opacity:1;transform:none;flex:none;}
+@media(max-width:480px){.online-image-search{flex-wrap:wrap;}.online-image-search input{flex-basis:100%;}.online-image-search button{width:100%;}.online-image-tabs button{flex:1;}.article-empty-image-slot{flex-wrap:wrap;}}
 .article-image-slot{position:relative;margin:16px 0;}
 .article-image-slot>img{display:block;width:100%;height:auto;border-radius:4px;}
 .article-cover-slot{margin:0;}

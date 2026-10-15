@@ -129,6 +129,16 @@ test('anonymous startup automatically opens the email login dialog', async t => 
   assert.deepEqual(app.requests.map(request => request.path), ['/bootstrap']);
 });
 
+test('online image mode shows manual review before sync and keeps the original toggle usable when disabled',async t=>{
+ const app=await mountApp(bootstrap(verifiedUser));t.after(()=>app.dispose());
+ assert.equal(app.component('ArticlePreview').props.autoSync,false);
+ app.component('ArticlePreview').props.setAutoSync(true);await app.flush();
+ assert.equal(app.component('ArticlePreview').props.autoSync,false);
+ app.component('Composer').props.setUseOnlineImages(false);await app.flush();
+ app.component('ArticlePreview').props.setAutoSync(true);await app.flush();
+ assert.equal(app.component('ArticlePreview').props.autoSync,true);
+});
+
 test('startup still prompts a local demo account to use email login', async t => {
   const demo = { email: 'demo@local.invalid', workspace: 'demo-workspace', materialWorkspace: 'demo-workspace' };
   const app = await mountApp(bootstrap(demo, 'demo'));

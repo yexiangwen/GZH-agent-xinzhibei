@@ -9,7 +9,7 @@ import { sampleMaterials } from './sample.mjs';
 const revision=d=>d.updatedAt||d.createdAt;
 const pathOf=a=>a?.classification?.topicPath||[];
 const idsOf=d=>[d.coverAssetId,...d.sections.map(s=>s.imageId)].filter(Boolean);
-function slotOf(input,d,{query=false}={}){
+export function slotOf(input,d,{query=false}={}){
  if(input.slot==='cover')return {slot:'cover'};
  const value=query&&/^\d+$/.test(input.sectionIndex||'')?Number(input.sectionIndex):input.sectionIndex;
  if(input.slot==='section'&&Number.isInteger(value)&&value>=0&&value<d.sections.length)return {slot:'section',sectionIndex:value};
@@ -17,6 +17,27 @@ function slotOf(input,d,{query=false}={}){
 }
 const currentId=(d,slot)=>slot.slot==='cover'?d.coverAssetId:d.sections[slot.sectionIndex].imageId;
 const otherIds=(d,slot)=>[...(slot.slot==='cover'?[]:[d.coverAssetId]),...d.sections.filter((_,i)=>slot.slot!=='section'||i!==slot.sectionIndex).map(s=>s.imageId)].filter(Boolean);
+export function editableImageDraft(req,{store,libraries},expected){
+ const d=store.get('draft',req.params.id,req.user.workspace);
+ if(!d)throw new AppError('草稿不存在。',404);
+ if(['syncing','uncertain'].includes(d.status))throw new AppError('请先核实微信同步结果，再更换配图。',409);
+ if(expected!==undefined&&revision(d)!==expected)throw new AppError('文章已发生变化，请重新打开最新草稿后换图。',409);
+ const library=d.materialWorkspace||req.user.workspace;
+ if(!libraries.member(req.user.email,library)&&library!==req.user.workspace)throw new AppError('你已无法访问这篇草稿使用的素材库。',403);
+ if(libraries.active(req.user)!==library)throw new AppError('素材库已切换，请从草稿记录重新打开这篇文章后换图。',409);
+ return {d,library};
+}
+export function saveDraftImage(store,workspace,d,slot,chosen){
+ const sources=[...new Set([...(d.sources||[]),chosen.id])];
+ if(sources.length>30)throw new AppError('这篇文章保留的参考素材已达上限，请新建草稿后选择图片。',422);
+ const candidate={...d,sources,coverAssetId:slot.slot==='cover'?chosen.id:d.coverAssetId,sections:d.sections.map((s,i)=>slot.slot==='section'&&i===slot.sectionIndex?{...s,imageId:chosen.id}:s)};
+ const copy=d.status==='synced',id=copy?randomUUID():d.id;
+ const updatedAt=new Date(Math.max(Date.now(),Date.parse(revision(d))+1)).toISOString();
+ const {mediaId,syncedAt,syncError,...metadata}=candidate;
+ const snapshots=[...(d.sourceSnapshots||[])];
+ if(!snapshots.some(a=>a.id===chosen.id))snapshots.push({id:chosen.id,name:chosen.name,text:'',description:chosen.description||'',...(chosen.provenance?{provenance:chosen.provenance}:{})});
+ return store.put('draft',id,workspace,{...metadata,id,status:'local',updatedAt,imageTimeAnchor:d.imageTimeAnchor||d.createdAt,risks:inspectArticle(candidate),sourceSnapshots:snapshots,imageReview:{...d.imageReview,status:'manual'},...(d.imageSelection?{imageSelection:{...d.imageSelection,placedCount:new Set(idsOf(candidate)).size}}:{}),...(copy?{parentId:d.id,createdAt:updatedAt}:{})});
+}
 function scopeOf(d,slot,assets){
  const current=assets.find(a=>a.id===currentId(d,slot));
  const draftYear=Number(String(d.imageTimeAnchor||d.createdAt||'').slice(0,4))||undefined;
@@ -35,16 +56,7 @@ function reasonFor(asset,d,slot,assets){
 }
 
 export function mountArticleImageReplacement(app,{store,materialStore,storage,libraries,config,cache,publicAsset}){
- function draftFor(req,expected){
-  const d=store.get('draft',req.params.id,req.user.workspace);
-  if(!d)throw new AppError('草稿不存在。',404);
-  if(['syncing','uncertain'].includes(d.status))throw new AppError('请先核实微信同步结果，再更换配图。',409);
-  if(expected!==undefined&&revision(d)!==expected)throw new AppError('文章已发生变化，请重新打开最新草稿后换图。',409);
-  const library=d.materialWorkspace||req.user.workspace;
-  if(!libraries.member(req.user.email,library)&&library!==req.user.workspace)throw new AppError('你已无法访问这篇草稿使用的素材库。',403);
-  if(libraries.active(req.user)!==library)throw new AppError('素材库已切换，请从草稿记录重新打开这篇文章后换图。',409);
-  return {d,library};
- }
+ const draftFor=(req,expected)=>editableImageDraft(req,{store,libraries},expected);
  const assetsFor=async(d,library)=>[...await materialStore.list(library),...(config.mode==='demo'&&d.demo?sampleMaterials:[])];
  function recheck(req,d){
   const latest=draftFor(req,revision(d)).d;
@@ -78,15 +90,7 @@ export function mountArticleImageReplacement(app,{store,materialStore,storage,li
   const checked=[...new Map([chosen,...used].map(a=>[a.id,a])).values()];
   if(checked.some(a=>JSON.stringify(latestAssets.find(x=>x.id===a.id))!==JSON.stringify(a)))throw new AppError('图片素材已发生变化，请重新打开换图面板。',409);
   recheck(req,d);
-  const sources=[...new Set([...(d.sources||[]),chosen.id])];
-  if(sources.length>30)throw new AppError('这篇文章保留的参考素材已达上限，请新建草稿后选择图片。',422);
-  const candidate={...d,sources,coverAssetId:slot.slot==='cover'?chosen.id:d.coverAssetId,sections:d.sections.map((s,i)=>slot.slot==='section'&&i===slot.sectionIndex?{...s,imageId:chosen.id}:s)};
-  const copy=d.status==='synced',id=copy?randomUUID():d.id;
-  const updatedAt=new Date(Math.max(Date.now(),Date.parse(revision(d))+1)).toISOString();
-  const {mediaId,syncedAt,syncError,...metadata}=candidate;
-  const snapshots=[...(d.sourceSnapshots||[])];
-  if(!snapshots.some(a=>a.id===chosen.id))snapshots.push({id:chosen.id,name:chosen.name,text:'',description:chosen.description||''});
-  const saved=store.put('draft',id,req.user.workspace,{...metadata,id,status:'local',updatedAt,imageTimeAnchor:d.imageTimeAnchor||d.createdAt,risks:inspectArticle(candidate),sourceSnapshots:snapshots,imageReview:{...d.imageReview,status:'manual'},...(d.imageSelection?{imageSelection:{...d.imageSelection,placedCount:new Set(idsOf(candidate)).size}}:{}),...(copy?{parentId:d.id,createdAt:updatedAt}:{})});
-  res.status(copy?201:200).json(saved);
+  const saved=saveDraftImage(store,req.user.workspace,d,slot,chosen);
+  res.status(d.status==='synced'?201:200).json(saved);
  });
 }
