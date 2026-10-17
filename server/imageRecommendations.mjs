@@ -2,6 +2,7 @@ import sharp from 'sharp';
 import { createHash } from 'node:crypto';
 import { articleImageCandidates } from '../src/articleMaterials.js';
 import { imageQuantity,selectDiverseImages } from '../src/imageSelection.js';
+import { isArticleBrandLogoAsset } from '../src/brandLogo.js';
 
 const bitsToHex=bits=>BigInt('0b'+bits.join('')).toString(16).padStart(16,'0');
 export async function fingerprintImage(bytes){
@@ -26,7 +27,7 @@ export async function enrichStoredImages(assets,storage,cache=new Map()){
  return result;
 }
 export async function recommendStoredImages(prompt,materials,storage,cache=new Map()){
- const {candidates,scope,topicPath}=articleImageCandidates(prompt,materials),targetCount=imageQuantity(prompt).count;
+ const {candidates,scope,topicPath}=articleImageCandidates(prompt,materials.filter(asset=>!isArticleBrandLogoAsset(asset))),targetCount=imageQuantity(prompt).count;
  // Include diverse metadata candidates beyond the first page. Old files are
  // read through the storage adapter; their classification and DB stay intact.
  const pool=[...new Map([...candidates.slice(0,160),...selectDiverseImages(candidates,targetCount,{history:scope==='history'})].map(a=>[a.id,a])).values()];

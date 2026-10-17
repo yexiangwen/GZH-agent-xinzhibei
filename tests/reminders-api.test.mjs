@@ -31,8 +31,14 @@ test('email decision GET is read-only and POST records one choice for the signed
     assert.equal(view.status, 200);
     assert.match(await view.text(), /确认生成草稿/);
     assert.equal(view.headers.get('cache-control'), 'no-store');
+    // no-referrer makes browsers submit a navigation POST with Origin: null.
+    // Keep same-origin form submissions valid without exposing tokens off-site.
+    assert.equal(view.headers.get('referrer-policy'), 'same-origin');
     assert.equal(app.locals.reminders.lookup(token).status, 'sent');
-    const decision = await fetch(`${base}/reminders/decision`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token, action: 'approve' }) });
+    const foreignDecision = await fetch(`${base}/reminders/decision`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: 'https://unrelated.example' }, body: new URLSearchParams({ token, action: 'approve' }) });
+    assert.equal(foreignDecision.status, 403);
+    assert.equal(app.locals.reminders.lookup(token).status, 'sent');
+    const decision = await fetch(`${base}/reminders/decision`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: 'http://127.0.0.1' }, body: new URLSearchParams({ token, action: 'approve' }) });
     assert.equal(decision.status, 200);
     assert(['queued', 'generating', 'failed'].includes(app.locals.reminders.lookup(token).status));
     assert.equal((await fetch(`${base}/reminders/decision`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token, action: 'approve' }) })).status, 409);

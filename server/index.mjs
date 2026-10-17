@@ -37,6 +37,6 @@ const app=createApp(config,store),port=Number(process.env.API_PORT||4174),host=p
 const server=app.listen(port,host,()=>console.log(`Content Studio API listening on http://${host}:${port} (${mode})`));
 app.locals.classifier.resume();
 app.locals.reminders.resume().catch(error=>console.error('Reminder check failed:',error.message));
-const reminderTimer=setInterval(()=>app.locals.reminders.resume().catch(error=>console.error('Reminder check failed:',error.message)),60*60*1000);reminderTimer.unref();
+const reminderTimer=setInterval(()=>app.locals.reminders.resume().catch(error=>console.error('Reminder check failed:',error.message)),60*1000);reminderTimer.unref();
 const refresh=()=>{if(config.tavilyKey)app.locals.inspiration.refresh().catch(()=>{});};refresh();const timer=setInterval(refresh,30*60*1000);timer.unref();
 const shutdown=()=>{clearInterval(timer);clearInterval(reminderTimer);server.close(async()=>{await materialStore.close?.();store.close();process.exit(0);});};process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);

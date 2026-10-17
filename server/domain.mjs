@@ -43,5 +43,12 @@ export function renderArticle(a,imageUrls={}) {
     if(usedUrls.has(url.href))return '';usedUrls.add(url.href);
     return `<p><img src="${escapeHtml(url.href)}" style="max-width:100%;display:block;border-radius:4px;" alt="文章配图" /></p>`;
   };
-  return `<section style="font-size:16px;line-height:1.9;color:#303632;padding:8px 12px;">${image(a.coverAssetId)}${a.sections.map(s=>`${s.heading?`<h2 style="font-size:20px;border-left:4px solid #376747;padding-left:12px;margin:28px 0 16px;">${escapeHtml(s.heading)}</h2>`:''}${s.text.split(/\n+/).filter(Boolean).map(p=>`<p style="margin:0 0 18px;">${escapeHtml(p)}</p>`).join('')}${s.imageId!==a.coverAssetId?image(s.imageId):''}`).join('')}</section>`;
+  const logo=a.brandLogo;
+  let brand='';
+  if(logo?.assetId&&imageUrls[logo.assetId]){
+    const url=new URL(imageUrls[logo.assetId]);
+    if(!['https:','http:'].includes(url.protocol))throw new AppError('无效图片地址');
+    brand=`<section style="margin:20px 0;padding:12px 0;border-top:1px solid #e5e9e6;"><p style="font-size:12px;color:#6b756e;margin:0 0 10px;">产品品牌 · ${escapeHtml(logo.brandName)}</p><img src="${escapeHtml(url.href)}" style="max-width:120px;max-height:50px;object-fit:contain;display:block;" alt="${escapeHtml(logo.brandName)} Logo" /></section>`;
+  }
+  return `<section style="font-size:16px;line-height:1.9;color:#303632;padding:8px 12px;">${image(a.coverAssetId)}${a.sections.map(s=>`${s.heading?`<h2 style="font-size:20px;border-left:4px solid #376747;padding-left:12px;margin:28px 0 16px;">${escapeHtml(s.heading)}</h2>`:''}${s.text.split(/\n+/).filter(Boolean).map(p=>`<p style="margin:0 0 18px;">${escapeHtml(p)}</p>`).join('')}${s.imageId!==a.coverAssetId?image(s.imageId):''}`).join('')}${brand}</section>`;
 }

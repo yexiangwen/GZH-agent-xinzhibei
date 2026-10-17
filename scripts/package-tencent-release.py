@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from verify_tencent_release import verify_release
 
 
-def package_release(root, output, ref='HEAD', git='git'):
+def package_release(root, output, ref='HEAD', git='git', readme='docs/contextual-online-images-deploy.md'):
     def run(*args):
         return subprocess.check_output([git, *args], cwd=root)
     commit = run('rev-parse', '--verify', ref + '^{commit}').decode().strip()
@@ -31,8 +31,10 @@ def package_release(root, output, ref='HEAD', git='git'):
             if name.startswith('deploy/tencent/') and (parts[-1].startswith('compose') or parts[-1] == 'Caddyfile'):
                 continue
             entries[name] = (source.extractfile(member).read(), 0o755 if member.mode & 0o111 else 0o644)
-    if 'docs/contextual-online-images-deploy.md' in entries:
-        entries['DEPLOY-README.md'] = entries['docs/contextual-online-images-deploy.md']
+    if readme:
+        if readme not in entries:
+            raise ValueError(f'Release readme is not in committed source: {readme}')
+        entries['DEPLOY-README.md'] = entries[readme]
     manifest = {'commit': commit, 'tree': tree, 'files': [
         {'path': name, 'bytes': len(data), 'mode': oct(mode), 'sha256': hashlib.sha256(data).hexdigest()}
         for name, (data, mode) in sorted(entries.items())
@@ -62,5 +64,6 @@ if __name__ == '__main__':
     parser.add_argument('output')
     parser.add_argument('--ref', default='HEAD')
     parser.add_argument('--git', default=shutil.which('git') or 'git')
+    parser.add_argument('--readme', default='docs/contextual-online-images-deploy.md', help='Committed project-relative deployment guide to copy to DEPLOY-README.md')
     args = parser.parse_args()
-    package_release(Path(__file__).resolve().parents[1], args.output, args.ref, args.git)
+    package_release(Path(__file__).resolve().parents[1], args.output, args.ref, args.git, args.readme)

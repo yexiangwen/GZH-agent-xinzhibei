@@ -40,6 +40,32 @@ test('replacement saves only the chosen slot, retains facts and persists in draf
  }finally{await f.close();}
 });
 
+const replacementLogos=()=>[
+ {id:'uploaded-logo',name:'Apple Logo.jpg'},
+ {id:'managed-logo',name:'brand-image.jpg',provenance:{usageRole:'brand-logo'}},
+].map(asset=>({...asset,kind:'image',filename:asset.id+'.jpg',contentHash:asset.id,capturedAt:'2025-12-05',classification:{status:'confirmed',topicPath:['志愿者日'],tags:[]},visualFingerprint:{sha256:asset.id,contrast:0}}));
+
+test('replacement candidates exclude uploaded and app-managed logos even in the same topic and image date',async()=>{
+ const f=await fixture();try{
+  f.assets.push(...replacementLogos());
+  const response=await f.request('/api/drafts/draft/image-candidates?slot=cover');assert.equal(response.status,200);
+  const candidates=(await response.json()).assets;
+  assert.ok(candidates.some(asset=>asset.id==='next'));
+  assert.ok(!candidates.some(asset=>['uploaded-logo','managed-logo'].includes(asset.id)));
+ }finally{await f.close();}
+});
+
+for(const slot of [{slot:'cover'},{slot:'section',sectionIndex:0}])test(`saving a ${slot.slot} replacement rejects logo assets from the same topic and leaves the draft intact`,async()=>{
+ const f=await fixture();try{
+  f.assets.push(...replacementLogos());
+  for(const assetId of ['uploaded-logo','managed-logo']){
+   const response=await f.replace({...slot,assetId});
+   assert.equal(response.status,422,assetId);
+   assert.deepEqual(f.store.get('draft','draft','demo-workspace'),f.original);
+  }
+ }finally{await f.close();}
+});
+
 test('candidate search and save preserve topic and capture-time boundaries and reject reused pictures',async()=>{
  const f=await fixture();try{
   const response=await f.request('/api/drafts/draft/image-candidates?slot=cover');assert.equal(response.status,200);const result=await response.json();

@@ -5,6 +5,7 @@ import { searchMaterials } from '../src/materialSearch.js';
 import { similarImages } from '../src/imageSelection.js';
 import { enrichStoredImages } from './imageRecommendations.mjs';
 import { sampleMaterials } from './sample.mjs';
+import { isArticleBrandLogoAsset } from '../src/brandLogo.js';
 
 const revision=d=>d.updatedAt||d.createdAt;
 const pathOf=a=>a?.classification?.topicPath||[];
@@ -42,7 +43,7 @@ function scopeOf(d,slot,assets){
  const current=assets.find(a=>a.id===currentId(d,slot));
  const draftYear=Number(String(d.imageTimeAnchor||d.createdAt||'').slice(0,4))||undefined;
  const topicPath=pathOf(current).length?pathOf(current):d.matchedTopicPath?.length?d.matchedTopicPath:articleImageCandidates(d.prompt,assets,draftYear).topicPath||[];
- const images=assets.filter(a=>a.kind==='image'&&topicPath.every((part,i)=>pathOf(a)[i]===part));
+ const images=assets.filter(a=>a.kind==='image'&&!isArticleBrandLogoAsset(a)&&topicPath.every((part,i)=>pathOf(a)[i]===part));
  const {candidates,scope}=filterArticleImageTime(d.prompt,images,draftYear);
  // Without a requested date, prefer the current image's capture period.
  candidates.sort((a,b)=>Number(b.capturedAt===current?.capturedAt)-Number(a.capturedAt===current?.capturedAt)||(b.capturedAt||'').localeCompare(a.capturedAt||''));

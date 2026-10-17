@@ -2,7 +2,6 @@ import express from 'express';
 import multer from 'multer';
 import { createMailSettings } from './mail-settings.mjs';
 import { createReminders } from './reminders.mjs';
-import { upcomingEvents } from './reminderCalendar.mjs';
 import { randomUUID,createHash } from 'node:crypto';
 import path from 'node:path';
 import { AppError,inspectArticle,renderArticle,escapeHtml,parseArticle } from './domain.mjs';
@@ -26,6 +25,7 @@ import { smartSearchMaterials } from './materialSearch.mjs';
 import { imageQuantity } from '../src/imageSelection.js';
 import { mountArticleImageReplacement } from './articleImageReplacement.mjs';
 import { mountArticleOnlineImageRoutes,createLibraryLock } from './articleOnlineImageRoutes.mjs';
+import { attachArticleBrandLogo,isArticleBrandLogoAsset } from './articleBrandLogo.mjs';
 
 const normalizeTopicPath=value=>Array.isArray(value)
   ? value.filter(x=>typeof x==='string').map(x=>x.normalize('NFC').trim().slice(0,80)).filter(Boolean).slice(0,4)
@@ -128,7 +128,7 @@ export function createApp(config,store){
  const materialsFor=workspace=>materialStore.list(workspace);
  const isReferenced=(asset,libraryId)=>store.db.prepare("SELECT workspace,data FROM records WHERE kind='draft'").all().some(row=>{
   const d=JSON.parse(row.data);
-  return (d.materialWorkspace||row.workspace)===libraryId&&[d.coverAssetId,...(d.sources||[]),...(d.sections||[]).map(s=>s.imageId)].includes(asset.id);
+  return (d.materialWorkspace||row.workspace)===libraryId&&[d.coverAssetId,d.brandLogo?.assetId,...(d.sources||[]),...(d.sections||[]).map(s=>s.imageId)].includes(asset.id);
  });
  const assertCapacity=(assets,incomingSize,excludeId=null)=>{
   const remaining=assets.filter(asset=>asset.id!==excludeId);
@@ -308,7 +308,7 @@ export function createApp(config,store){
  app.get('/api/drafts/:id/export',async(req,res)=>{
   const d=store.get('draft',req.params.id,req.user.workspace);if(!d)throw new AppError('草稿不存在。',404);
   const urls={},embeds={},exportImages=[],buffers=new Map();
-  for(const id of new Set([d.coverAssetId,...d.sections.map(s=>s.imageId)].filter(Boolean))){
+  for(const id of new Set([d.coverAssetId,...d.sections.map(s=>s.imageId),d.brandLogo?.assetId].filter(Boolean))){
     const assetLibrary=d.materialWorkspace||req.user.workspace;
     if(!libraries.member(req.user.email,assetLibrary)&&assetLibrary!==req.user.workspace)throw new AppError('你已无法访问这篇草稿使用的素材库。',403);
     const a=await materialStore.get(id,assetLibrary);if(a?.kind==='image'){const bytes=await storage.read(a.filename);buffers.set(a.filename,bytes);exportImages.push(a);urls[id]=`https://local-export.invalid/${id}`;embeds[urls[id]]=`data:image/jpeg;base64,${bytes.toString('base64')}`;}
@@ -318,6 +318,20 @@ export function createApp(config,store){
   let html=renderArticle(exportDraft,urls);for(const [url,data]of Object.entries(embeds))html=html.replaceAll(url,data);
   res.type('html');res.set('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(d.title)}.html`);
   res.send(`<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(d.title)}</title><body style="max-width:720px;margin:40px auto;padding:16px;font-family:sans-serif"><h1>${escapeHtml(d.title)}</h1><p>${escapeHtml(d.digest)}</p>${d.demo?'<p>流程演示文章，请勿直接用作真实宣传内容。</p>':''}${html}</body></html>`);
+ });
+ app.get('/api/drafts/:id/brand-logo',async(req,res)=>{
+  const resolve=()=>{
+   const account=auth.resolve(req.token);if(!account||account.workspace!==req.user.workspace)throw new AppError('请重新登录后查看。',401);
+   const draft=store.get('draft',req.params.id,account.workspace);if(!draft?.brandLogo?.assetId)throw new AppError('品牌标识不存在。',404);
+   const library=draft.materialWorkspace||account.workspace;
+   if(library!==account.workspace&&!libraries.member(account.email,library))throw new AppError('你已无法访问这篇草稿使用的素材库。',403);
+   return {draft,library};
+  };
+  const context=resolve(),asset=await materialStore.get(context.draft.brandLogo.assetId,context.library);
+  if(asset?.kind!=='image')throw new AppError('品牌标识素材不存在。',404);
+  const bytes=await storage.read(asset.filename),latest=resolve();
+  if(latest.draft.brandLogo.assetId!==asset.id||latest.library!==context.library)throw new AppError('品牌标识已变化，请刷新。',409);
+  res.type(asset.mime||'image/jpeg').send(bytes);
  });
  const sync=async(user,id)=>{
   if(!wechat.ready(user))throw new AppError('当前工作空间尚未连接公众号，请在设置中查看接入要求。',503,'not_configured');
@@ -339,27 +353,32 @@ export function createApp(config,store){
   if(generating.has(workspace))throw new AppError('当前工作空间正在生成另一篇文章，请稍后重试。',409);
   const snapshot=modelSettings.resolve(workspace);
   if(!modelReady(snapshot))throw new AppError(snapshot.managed?'服务器文章模型暂不可用，请联系维护者。':'文章生成模型尚未配置，请先在工作空间设置中连接模型。',503);
-  const prompt=`请为 ${eventDate} 的${eventName}准备一篇公众号草稿。建议方向：${angle}。只使用所选素材里明确记载的活动事实；若缺少时间、地点、人物或成果，请在 missingFacts 列出，不要编造已经发生的活动。请使用适合发布前审核的语气。`;
+  const custom=reminder.context?.isCustom;
+  const prompt=custom?`请围绕专题「${reminder.context.topic}」准备一篇公众号草稿。提醒时间仅为发送安排，不证明活动在该日期发生。建议方向：${angle}。事实仅以所选用户上传资料为依据，缺失的必要信息放入 missingFacts，不得编造产品参数或活动安排。`:`请为 ${eventDate} 的${eventName}准备一篇公众号草稿。建议方向：${angle}。只使用所选素材里明确记载的活动事实；若缺少时间、地点、人物或成果，请在 missingFacts 列出，不要编造已经发生的活动。请使用适合发布前审核的语气。`;
   const owner=store.db.prepare('SELECT email,workspace FROM users WHERE workspace=?').get(workspace);
-  const materialWorkspace=owner?libraries.active(owner):workspace;
+  const materialWorkspace=reminder.context?.materialWorkspace||(owner?libraries.active(owner):workspace);
+  const requireReminderLibrary=()=>{if(materialWorkspace!==workspace&&(!owner||!libraries.member(owner.email,materialWorkspace)))throw new AppError('已无法访问提醒所选的素材库，请重新设置提醒。',403);};
+  requireReminderLibrary();
   const all=await materialStore.list(materialWorkspace);
-  const eventNames=eventName.split(' × ');
+  const eventNames=custom?[reminder.context.topic]:eventName.split(' × ');
   const relevant=all.filter(asset=>{
    if(asset.kind==='image'&&asset.classification?.status!=='confirmed')return false;
    if(asset.kind==='document'&&asset.status!=='ready')return false;
    const words=[asset.name,asset.description,asset.text,...(asset.classification?.topicPath||[])].filter(Boolean).join(' ');
-   return eventNames.some(name=>words.includes(name)||name.includes('节')&&words.includes(name.replace('节','')));
+   return eventNames.some(name=>words.includes(name)||name.includes('节')&&words.includes(name.replace('节',''))||custom&&(normalizeTopicPath(imageClassification(asset).topicPath).some(part=>name===part)||normalizeTopicPath(imageClassification(asset).topicPath).join(' / ')===name));
   }).sort((a,b)=>recommendationScore(b,prompt,[])-recommendationScore(a,prompt,[])).slice(0,20);
   const hasFacts=relevant.some(asset=>asset.kind==='document'&&asset.text?.trim());
   generating.add(workspace);
   try{
-   const imageReview=await reviewArticleImages(snapshot,{prompt,assets:await enrichStoredImages(relevant,storage,fingerprintCache),storage});
+   const brandingAssets=relevant.slice();
+   const imageReview=await reviewArticleImages(snapshot,{prompt,assets:await enrichStoredImages(relevant.filter(a=>!isArticleBrandLogoAsset(a)),storage,fingerprintCache),storage});
    const generated=await (config.articleGenerator||generateArticle)(snapshot,{prompt,assets:imageReview.assets,previous:null,season:seasonAt(),trends:[]});
    placeArticleImages(generated,imageReview.assets.filter(a=>a.kind==='image'),{fillMissing:false,maxCount:imageQuantity(prompt).count});
    const missingFacts=[...(generated.missingFacts||[])];
    if(!hasFacts)missingFacts.push(`缺少已核实的${eventName}活动资料，请补充真实时间、地点和内容。`);
-   const article={...generated,missingFacts:[...new Set(missingFacts)].slice(0,30),imageReview:{status:imageReview.status,reviewedCount:imageReview.reviewedCount}};
-   store.put('draft',draftId,workspace,{...article,id:draftId,prompt,demo:false,status:'local',materialWorkspace,risks:inspectArticle(article),sourceSnapshots:relevant.map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||''})),createdAt:new Date().toISOString(),parentId:null});
+   const article=await withMaterialLock(materialWorkspace,()=>attachArticleBrandLogo({draft:{...generated,missingFacts:[...new Set(missingFacts)].slice(0,30),imageReview:{status:imageReview.status,reviewedCount:imageReview.reviewedCount}},assets:brandingAssets,prompt,materialWorkspace,materialStore,storage}));
+   requireReminderLibrary();
+   store.put('draft',draftId,workspace,{...article,id:draftId,prompt,demo:false,status:'local',materialWorkspace,risks:inspectArticle(article),sourceSnapshots:relevant.filter(a=>!isArticleBrandLogoAsset(a)).map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||''})),...(reminder.test?{reminderTest:reminder.test}:{}),createdAt:new Date().toISOString(),parentId:null});
    return {draftId,status:'local',note:'草稿已保存在工作空间，请核对事实和图片后再决定是否同步公众号。'};
   }finally{generating.delete(workspace);}
  };
@@ -377,7 +396,7 @@ export function createApp(config,store){
   const assets=await Promise.all(ids.map(async id=>await materialStore.get(id,materialWorkspace)||(demo?sampleMaterials.find(x=>x.id===id):null)));
   if(assets.some(a=>!a))throw new AppError('部分素材不存在或无权使用，请重新选择。',404);
   const automaticIds=new Set(Array.isArray(req.body.automaticImageIds)?req.body.automaticImageIds.filter(id=>assets.some(a=>a.id===id&&a.kind==='image')):[]);
-  const manualImages=assets.filter(a=>a.kind==='image'&&!automaticIds.has(a.id));
+  const manualImages=assets.filter(a=>a.kind==='image'&&!automaticIds.has(a.id)&&!isArticleBrandLogoAsset(a));
   let matchedTopicPath=null,imageSelection=null;
   if(!demo&&!manualImages.length){
    const all=await materialStore.list(materialWorkspace);
@@ -401,16 +420,19 @@ export function createApp(config,store){
   if(req.body.previousId&&!previous)throw new AppError('原文章不存在。',404);
   auth.limit(`generate:${workspace}`,30,3600000);generating.add(workspace);
   try{
+    const brandingAssets=assets.slice();
+    for(let i=assets.length-1;i>=0;i--)if(isArticleBrandLogoAsset(assets[i]))assets.splice(i,1);
     let imageReview={status:'metadata',reviewedCount:0};
     if(!demo){
      const enriched=await enrichStoredImages(assets,storage,fingerprintCache);
      imageReview=await reviewArticleImages(snapshot,{prompt,assets:enriched,storage});
      assets.splice(0,assets.length,...imageReview.assets);
     }
-    const generated=demo?demoArticle(prompt,assets,previous):await generateArticle(snapshot,{prompt,assets,previous,season:req.body.useTrends?seasonAt():null,useOnlineImages:req.body.useOnlineImages===true});
+    let generated=demo?demoArticle(prompt,assets,previous):await generateArticle(snapshot,{prompt,assets,previous,season:req.body.useTrends?seasonAt():null,useOnlineImages:req.body.useOnlineImages===true});
     const matchedImages=matchedTopicPath?assets.filter(a=>a.kind==='image'&&topicContains(a,matchedTopicPath)):[];
     placeArticleImages(generated,assets.filter(a=>a.kind==='image'),{fillMissing:matchedImages.length>0,maxCount:imageQuantity(prompt).count});
     if(imageSelection)imageSelection.placedCount=new Set([generated.coverAssetId,...generated.sections.map(s=>s.imageId)].filter(Boolean)).size;
+    if(!demo)generated=await withMaterialLock(materialWorkspace,()=>attachArticleBrandLogo({draft:generated,assets:brandingAssets,prompt,materialWorkspace,materialStore,storage}));
     const id=randomUUID();let draft=store.put('draft',id,workspace,{...generated,id,prompt,demo,status:'local',materialWorkspace,matchedTopicPath,imageSelection,imageReview:{status:imageReview.status,reviewedCount:imageReview.reviewedCount},risks:inspectArticle(generated),sourceSnapshots:assets.map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||'',visibleEvidence:a.articleVision||null})),createdAt:new Date().toISOString(),parentId:previous?.id||null});
     if(!demo)draft=await onlineImages.supplement(req,res,draft,snapshot,assets,req.body.useOnlineImages===true);
     if(req.body.autoSync&&!demo&&!matchedImages.length&&!req.body.useOnlineImages){try{draft=await sync(req.user,id);}catch(error){draft={...store.get('draft',id,workspace),syncError:error.message};store.put('draft',id,workspace,draft);}}
@@ -419,7 +441,7 @@ export function createApp(config,store){
  });
  app.get('/api/inspiration',(req,res)=>res.json({season:seasonAt(),trends:inspiration.status()}));
  app.post('/api/inspiration/refresh',async(req,res)=>{auth.limit(`search:${req.user.workspace}`,10,3600000);await inspiration.refresh(true);res.json({season:seasonAt(),trends:inspiration.status()});});
- const reminderView=user=>({settings:reminders.settings(user.workspace),upcoming:upcomingEvents(config.reminderClock?.()||new Date(),14),history:reminders.list(user.workspace),emailConfigured:mail.read().configured,previewDate:config.reminderPreviewDate||null});
+ const reminderView=user=>({settings:reminders.settings(user.workspace),upcoming:reminders.upcoming(user.workspace),custom:reminders.customList(user.workspace),history:reminders.list(user.workspace),emailConfigured:mail.read().configured,previewDate:config.reminderPreviewDate||null,...(config.reminderPreviewDate?{previewMailboxUrl:config.reminderPreviewMailboxUrl||'http://127.0.0.1:4187/__preview/mailbox'}:{})});
  app.get('/api/reminders/settings',(req,res)=>res.json(reminderView(req.user)));
  app.put('/api/reminders/settings',(req,res)=>{if(req.user.email==='demo@local.invalid')throw new AppError('请先用邮箱登录后再开启提醒。',403);reminders.saveSettings(req.user.workspace,req.body);res.json(reminderView(req.user));});
  app.post('/api/reminders/check',async(req,res)=>{auth.limit(`reminder-check:${req.user.workspace}`,5,3600000);await reminders.tick(req.user.workspace);res.json(reminderView(req.user));});
@@ -429,17 +451,21 @@ export function createApp(config,store){
   await mail.sendMessage({to:req.user.email,subject:'内容工作台 · 节日提醒邮件测试',text:'这是一封节日选题提醒的真实投递测试邮件。收到它，说明当前服务器可以向你的登录邮箱发信。正式节日提醒会附带确认生成草稿或跳过的链接。'});
   res.json({accepted:true,recipient:req.user.email});
  });
+ app.post('/api/reminders/custom',(req,res)=>{auth.limit(`reminder-custom:${req.user.workspace}`,10,3600000);reminders.scheduleCustom(req.user,req.body);res.status(201).json(reminderView(req.user));});
+ app.delete('/api/reminders/custom/:id',(req,res)=>{reminders.cancelCustom(req.user.workspace,req.params.id);res.json(reminderView(req.user));});
+ app.post('/api/reminders/test-preview',(req,res)=>{if(req.user.email==='demo@local.invalid')throw new AppError('请先用邮箱登录后测试提醒。',403);auth.limit(`reminder-preview:${req.user.workspace}`,30,600000);res.json(reminders.previewTest(req.user.workspace,req.body));});
+ app.post('/api/reminders/test-send',async(req,res)=>{auth.limit(`reminder-test-email:${req.user.workspace}`,3,3600000);res.json(await reminders.sendTest(req.user,req.body));});
  app.post('/api/reminders/:id/retry',(req,res)=>{auth.limit(`reminder-retry:${req.user.workspace}`,10,3600000);reminders.retry(req.user.workspace,req.params.id);res.json(reminderView(req.user));setImmediate(()=>reminders.runPending().catch(()=>{}));});
  app.use('/api',(req,res)=>res.status(404).json({error:'接口不存在。'}));
  const decisionPage=(heading,body,form='')=>`<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(heading)} · 内容工作台</title><style>body{font-family:system-ui,sans-serif;background:#f4f7f2;color:#25362c;margin:0;padding:24px}.card{max-width:560px;margin:10vh auto;background:white;padding:32px;border-radius:18px;box-shadow:0 12px 40px #19392514}h1{font-size:26px}p{line-height:1.8}button{background:#38694b;color:white;border:0;border-radius:9px;padding:12px 24px;font-size:16px;cursor:pointer}a{color:#38694b}</style><div class="card"><h1>${escapeHtml(heading)}</h1><p>${escapeHtml(body)}</p>${form}<p><a href="/">打开内容工作台</a></p></div></html>`;
- const decisionHeaders=res=>res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"});
+ const decisionHeaders=res=>res.set({'Cache-Control':'no-store','Referrer-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"});
  app.get('/reminders/decision',(req,res)=>{
   decisionHeaders(res);
   try{
    const item=reminders.lookup(req.query.token),choice=req.query.action==='skip'?'skip':'approve';
-   const heading=`${item.eventName} · ${choice==='approve'?'生成草稿':'跳过提醒'}`;
+   const heading=`${item.isTest?'【测试】':''}${item.eventName} · ${choice==='approve'?'生成草稿':'跳过提醒'}`;
    if(item.expired)return res.status(410).type('html').send(decisionPage(heading,'链接已过期，不会执行任何操作。'));
-   if(item.status!=='sent')return res.type('html').send(decisionPage(heading,'这个提醒已经处理，无需重复操作。'));
+   if(!['sent','delivery-uncertain'].includes(item.status))return res.type('html').send(decisionPage(heading,'这个提醒已经处理，无需重复操作。'));
    const form=`<form method="post" action="/reminders/decision"><input type="hidden" name="token" value="${escapeHtml(req.query.token)}"><input type="hidden" name="action" value="${choice}"><button type="submit">${choice==='approve'?'确认生成草稿':'确认跳过'}</button></form>`;
    res.type('html').send(decisionPage(heading,`日期：${item.eventDate}。建议方向：${item.angle}。点击确认后才会记录选择；生成的文章会留在工作空间供审核。`,form));
   }catch(error){res.status(error.status||404).type('html').send(decisionPage('提醒链接无效',error.message||'请重新打开邮件中的链接。'));}

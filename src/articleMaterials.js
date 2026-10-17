@@ -1,4 +1,5 @@
 import { imageQuantity,selectDiverseImages } from './imageSelection.js';
+import { isArticleBrandLogoAsset } from './brandLogo.js';
 const topic=asset=>Array.isArray(asset.classification?.topicPath)?asset.classification.topicPath.filter(x=>typeof x==='string').map(x=>x.normalize('NFC').trim()).filter(Boolean):[];
 const hasTopic=(asset,path)=>path.every((part,index)=>topic(asset)[index]===part);
 const matchText=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
@@ -20,7 +21,7 @@ export function articleImageCandidates(prompt,materials,currentYear=Number(new I
  const request=String(prompt||'').normalize('NFKC').toLowerCase();
  const matchingRequest=matchText(request);
  if(!imageQuantity(prompt).count)return {candidates:[],scope:'any',topicPath:null};
- const images=materials.filter(a=>a.kind==='image'&&a.provenance?.usageRole!=='illustration');
+ const images=materials.filter(a=>a.kind==='image'&&a.provenance?.usageRole!=='illustration'&&!isArticleBrandLogoAsset(a));
  const paths=[...new Map(images.map(topic).filter(p=>p.length).map(p=>[JSON.stringify(p),p])).values()];
  const matches=paths.flatMap(path=>path.map((part,index)=>({path:path.slice(0,index+1),part,index,match:topicMatch(part,matchingRequest)})))
   .filter(({match})=>match);

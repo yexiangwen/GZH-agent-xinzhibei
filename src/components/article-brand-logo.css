@@ -1,0 +1,20 @@
+.article-paper .article-brand-logo {
+  margin: 20px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid #e5e9e6;
+}
+.article-paper .article-brand-logo p {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #6b756e;
+}
+.article-paper .article-brand-logo img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 120px;
+  max-height: 50px;
+  object-fit: contain;
+  border-radius: 0;
+}

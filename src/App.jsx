@@ -129,6 +129,7 @@ export function App(){
   }catch(error){setStartError(error.message);setSiteConnecting(false);}
  }
  useEffect(()=>{const onPopState=()=>{setView(isMaterialPath()?'materials':'create');setMenu(false);setReader(false);};window.addEventListener('popstate',onPopState);return()=>window.removeEventListener('popstate',onPopState);},[]);
+ useEffect(()=>{if(view!=='drafts'||!boot?.user)return;const started=epoch.current;refreshData().catch(error=>{if(started===epoch.current)notify(error.message,'error');});},[view,boot?.user?.workspace,refreshData,notify]);
  useEffect(()=>{
   const match=window.location.pathname.match(/^\/drafts\/([0-9a-f-]{36})$/i);
   if(!match||!boot?.user)return;
