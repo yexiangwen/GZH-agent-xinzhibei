@@ -123,6 +123,19 @@ test('folder path ignores generic folders and rejects paths that do not match th
  assert.throws(()=>topicFromRelativePath('体育节/other.jpg','photo.jpg'),/不匹配/);
 });
 
+test('registered folder updates preserve confirmed logo branding through fresh classification',async()=>{
+ const f=await fixture(async(req,res)=>answer(res,['品牌标识']));
+ try{
+  const sourceKey='b'.repeat(64),first=await upload(f,await image(),'品牌素材/photo.jpg',sourceKey);
+  await findAsset(f,first.id,item=>item?.classification?.status==='needs-review');
+  const branding={role:'logo',name:'星河科技',aliases:['Xinghe'],source:'manual',confidence:1};
+  const patch=await fetch(`${f.base}/api/materials/${first.id}`,{method:'PATCH',headers:{cookie:f.cookie,'Content-Type':'application/json'},body:JSON.stringify({classification:{branding}})});assert.equal(patch.status,200);
+  const updated=await upload(f,await image('#112233'),'品牌素材/photo.jpg',sourceKey,200);
+  assert.deepEqual(updated.classification.branding,branding);
+  const complete=await findAsset(f,first.id,item=>!['queued','processing'].includes(item?.classification?.status));assert.deepEqual(complete.classification.branding,branding);
+ }finally{await f.close();}
+});
+
 test('a document from a selected folder keeps its folder topic and appears in document topics',async()=>{
  const f=await fixture(async(req,res)=>answer(res,['志愿服务']));
  try{

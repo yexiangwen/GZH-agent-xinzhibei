@@ -13,7 +13,7 @@ import { recommendStoredImages } from '../server/imageRecommendations.mjs';
 import { createWechat } from '../server/wechat.mjs';
 
 const draft=()=>({title:'产品介绍',digest:'用户提供的产品资料',coverAssetId:'product',sections:[{heading:'产品',text:'保持这段原始正文。',imageId:null}],sources:['product'],missingFacts:['型号待确认']});
-const product=(name='iPhone 产品正面.jpg')=>({id:'product',kind:'image',name,filename:'product.jpg',mime:'image/jpeg',classification:{status:'confirmed',topicPath:['产品']}});
+const product=(name='Apple iPhone 产品正面.jpg')=>({id:'product',kind:'image',name,filename:'product.jpg',mime:'image/jpeg',classification:{status:'confirmed',topicPath:['产品']}});
 async function fixtures(fn){
  const directory=await mkdtemp(path.join(tmpdir(),'article-brand-logo-'));
  const store=createStore(':memory:'),materialStore=createSqliteMaterialRepository(store),storage=createLocalMaterialStorage(directory);
@@ -37,18 +37,6 @@ test('HTML displays the product brand separately without replacing cover or chan
  assert.match(html,/product.jpg/);
 });
 
-test('new draft gets an app-managed official logo from selected uploaded product evidence',async()=>fixtures(async({materialStore,storage})=>{
- const input=draft(),asset=product();await materialStore.put(asset.id,'library',asset);
- const output=await attach({draft:input,assets:[asset],prompt:'介绍这个产品',materialWorkspace:'library',materialStore,storage});
- assert.equal(output.brandLogo?.brandId,'apple');
- assert.equal(output.brandLogo.sourceKind,'builtin-official');
- assert.deepEqual(output.sections,input.sections);assert.deepEqual(output.sources,input.sources);assert.deepEqual(output.missingFacts,input.missingFacts);
- assert.equal(input.brandLogo,undefined);
- const logo=await materialStore.get(output.brandLogo.assetId,'library');
- assert.equal(logo.kind,'image');assert.equal(logo.provenance.usageRole,'brand-logo');
- assert.equal((await sharp(await storage.read(logo.filename)).metadata()).format,'jpeg');
- assert.equal(await materialStore.get(output.brandLogo.assetId,'other-library'),null);
-}));
 
 test('brand names in prompt alone, fruit names, uncertain AI topics and conflicting selected brands do not attach logos',async()=>fixtures(async({materialStore,storage})=>{
  const cases=[
@@ -60,13 +48,6 @@ test('brand names in prompt alone, fruit names, uncertain AI topics and conflict
  for(const item of cases){const output=await attach({draft:draft(),...item,materialWorkspace:'library',materialStore,storage});assert.equal(output.brandLogo,undefined,JSON.stringify(item));}
 }));
 
-test('confirmed product topics identify Huawei and Samsung without relying on prompt brand assertions',async()=>fixtures(async({materialStore,storage})=>{
- for(const [topic,brandId] of [['华为手机','huawei'],['三星产品','samsung']]){
-  const asset={...product('IMG_002.jpg'),classification:{status:'confirmed',topicPath:['产品',topic]}};
-  const output=await attach({draft:draft(),assets:[asset],prompt:'写产品介绍',materialWorkspace:'library',materialStore,storage});
-  assert.equal(output.brandLogo?.brandId,brandId);
- }
-}));
 
 test('explicit uploaded logo in the same library is preferred over a builtin and never reads another library',async()=>fixtures(async({materialStore,storage})=>{
  const logo={...product('Apple Logo.jpg'),id:'uploaded-logo',filename:'uploaded-logo.jpg'};
@@ -80,18 +61,11 @@ test('explicit uploaded logo in the same library is preferred over a builtin and
 test('ordinary filename separators and Chinese Apple logo names keep uploaded logos discoverable',async()=>fixtures(async({materialStore,storage})=>{
  const logo={...product('苹果_Logo.jpg'),id:'apple-logo',filename:'apple-logo.jpg'};
  await storage.save(logo.filename,await storage.read('product.jpg'));await materialStore.put(logo.id,'library',logo);
- const output=await attach({draft:draft(),assets:[product('iPhone_产品正面.jpg')],prompt:'介绍手机',materialWorkspace:'library',materialStore,storage});
+ const output=await attach({draft:draft(),assets:[product('苹果手机_产品正面.jpg')],prompt:'介绍手机',materialWorkspace:'library',materialStore,storage});
  assert.equal(output.brandLogo?.assetId,'apple-logo');
  assert.equal(output.brandLogo.sourceKind,'uploaded');
 }));
 
-test('ready uploaded document facts identify product brands including iPhone17 without requiring a branded filename',async()=>fixtures(async({materialStore,storage})=>{
- for(const [text,brandId] of [['iPhone17 提供多种配色。','apple'],['iPhone 17 手机资料。','apple'],['华为手机的产品资料。','huawei'],['三星手机产品说明。','samsung']]){
-  const asset={id:'info',kind:'document',name:'info.md',status:'ready',text};
-  const output=await attach({draft:draft(),assets:[asset],prompt:'按提供资料介绍产品',materialWorkspace:'library',materialStore,storage});
-  assert.equal(output.brandLogo?.brandId,brandId,text);
- }
-}));
 
 test('unready, online illustration, ambiguous multi-brand and fruit documents cannot supply a brand',async()=>fixtures(async({materialStore,storage})=>{
  const document={id:'info',kind:'document',name:'info.md',status:'ready',text:'iPhone17 产品介绍。'};
@@ -119,24 +93,7 @@ test('star-rated hotels, Sanxingdui and company events are not evidence of a pro
  assert.equal((await materialStore.list('library')).length,0);
 }));
 
-test('builtin logo import respects both material-count and byte capacity without writing an extra file',async()=>fixtures(async({materialStore,storage})=>{
- for(let i=0;i<200;i++)await materialStore.put(`limit-${i}`,'count-full',{id:`limit-${i}`,kind:'document',name:'record.md',size:1});
- await materialStore.put('large','bytes-full',{id:'large',kind:'document',name:'large.md',size:500*1024*1024});
- let writes=0;
- for(const materialWorkspace of ['count-full','bytes-full']){
-  const output=await attach({draft:draft(),assets:[product()],materialWorkspace,materialStore,storage:{...storage,save:async(...args)=>{writes++;return storage.save(...args);}}});
-  assert.equal(output.brandLogo,undefined);assert.equal(output.brandLogoReview?.status,'unavailable');assert.match(output.brandLogoReview.message,/容量/);
- }
- assert.equal(writes,0);assert.equal((await materialStore.list('count-full')).length,200);assert.equal((await materialStore.list('bytes-full')).length,1);
-}));
 
-test('a draft that already has a logo is preserved and a missing builtin storage write degrades without losing prose',async()=>fixtures(async({materialStore,storage})=>{
- const original={...draft(),brandLogo:{assetId:'old',brandId:'apple',brandName:'Apple',sourceKind:'uploaded'}};
- assert.equal(await attach({draft:original,assets:[product('三星产品.jpg')],materialWorkspace:'library',materialStore,storage}),original);
- const output=await attach({draft:draft(),assets:[product()],materialWorkspace:'library',materialStore,storage:{...storage,save:async()=>{throw new Error('storage unavailable');}}});
- assert.deepEqual(output.sections,draft().sections);assert.equal(output.brandLogo,undefined);
- assert.match(output.brandLogoReview?.message||'',/未能添加/);
-}));
 
 test('ordinary photo recommendations exclude system and explicitly named uploaded logos',async()=>{
  const photos=[{...product('iPhone 正面.jpg'),classification:{status:'confirmed',topicPath:['产品']}},{...product('Apple Logo.jpg'),id:'uploaded-logo',filename:'uploaded-logo.jpg',classification:{status:'confirmed',topicPath:['产品']}},{...product('brand.jpg'),id:'builtin-logo',filename:'builtin-logo.jpg',provenance:{usageRole:'brand-logo'},classification:{status:'confirmed',topicPath:['产品']}}];

@@ -33,14 +33,15 @@ export function applyFolderTopic(classification, topicPath) {
 }
 
 export function combineFolderAndAi(current, suggestion) {
+  const combined = current.branding?.source === 'manual' ? {...suggestion,branding:current.branding} : suggestion;
   const folderTopicPath = current.folderTopicPath || [];
   const manual = current.topicSource === 'manual';
-  if (!folderTopicPath.length && !manual) return suggestion;
+  if (!folderTopicPath.length && !manual) return combined;
   const topicPath = manual ? current.topicPath || [] : folderTopicPath;
   const aiTopicPath = suggestion.topicPath || [];
   const matches = JSON.stringify(topicPath) === JSON.stringify(aiTopicPath);
   return {
-    ...suggestion,
+    ...combined,
     topicPath,
     folderTopicPath,
     topicSource: manual ? 'manual' : 'folder',

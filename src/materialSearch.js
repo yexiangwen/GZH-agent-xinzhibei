@@ -35,7 +35,7 @@ export function materialSearchScore(query,asset){
  if(!matchesSearchTime(asset,intent))return 0;
  if(!intent.terms.length)return intent.empty||intent.date||intent.year?1:0;
  const c=asset.classification||{};
- const fields=[[(c.topicPath||[]).join(' '),8],[(c.tags||[]).join(' '),5],[asset.description,4],[c.summary,4],[c.eventName,3],[asset.name,2],[asset.text?.slice(0,120000),1]].map(([value,weight])=>[normalizeSearch(value),weight]);
+ const fields=[[(c.topicPath||[]).join(' '),8],[[c.branding?.name,...(c.branding?.aliases||[])].filter(Boolean).join(' '),6],[(c.tags||[]).join(' '),5],[asset.description,4],[c.summary,4],[c.eventName,3],[asset.name,2],[asset.text?.slice(0,120000),1]].map(([value,weight])=>[normalizeSearch(value),weight]);
  let score=0;
  const strength=term=>Math.max(...fields.map(([text,weight])=>matchStrength(term,text)*weight));
  for(const term of intent.terms){

@@ -18,11 +18,13 @@ test('new articles persist a separate logo that exports, blocks deletion and use
  const request=(path,method='GET',body,token='token-a')=>fetch(base+'/api'+path,{method,headers:{'content-type':'application/json',cookie:'studio_session='+token},body:body?JSON.stringify(body):undefined});
  try{
   sourceLibrary=(await (await request('/material-libraries','POST',{name:'产品资料'})).json()).activeId;
-  store.put('material','doc',sourceLibrary,{id:'doc',kind:'document',name:'info.md',status:'ready',text:'产品名称 iPhone17。',size:40});
+  store.put('material','doc',sourceLibrary,{id:'doc',kind:'document',name:'info.md',status:'ready',text:'品牌 Apple，产品名称 iPhone17。',size:40});
   files.set('photo.jpg',await sharp({create:{width:80,height:80,channels:3,background:'red'}}).jpeg().toBuffer());
   store.put('material','photo',sourceLibrary,{id:'photo',kind:'image',name:'iPhone17 正面.jpg',filename:'photo.jpg',mime:'image/jpeg',size:files.get('photo.jpg').length,classification:{status:'confirmed',topicPath:['iPhone17']}});
+  files.set('uploaded-logo.jpg',await sharp({create:{width:80,height:80,channels:3,background:'white'}}).jpeg().toBuffer());
+  store.put('material','uploaded-logo',sourceLibrary,{id:'uploaded-logo',kind:'image',name:'Apple Logo.jpg',filename:'uploaded-logo.jpg',mime:'image/jpeg'});
   const response=await request('/generate','POST',{prompt:'按资料介绍iPhone17',assetIds:['doc','photo'],demo:false,autoSync:false,useOnlineImages:false});assert.equal(response.status,201);const draft=await response.json();
-  assert.equal(draft.brandLogo.brandId,'apple');assert.equal(draft.coverAssetId,'photo');assert.deepEqual(draft.sources,['doc','photo']);assert.equal(draft.sourceSnapshots.some(s=>s.id===draft.brandLogo.assetId),false);
+  assert.equal(draft.brandLogo.assetId,'uploaded-logo');assert.equal(draft.brandLogo.sourceKind,'uploaded');assert.equal(draft.coverAssetId,'photo');assert.deepEqual(draft.sources,['doc','photo']);assert.equal(draft.sourceSnapshots.some(s=>s.id===draft.brandLogo.assetId),false);
   logoFilename=store.get('material',draft.brandLogo.assetId,sourceLibrary).filename;
   const logo=await request(`/drafts/${draft.id}/brand-logo`);assert.equal(logo.status,200);assert.match(logo.headers.get('content-type'),/image\/jpeg/);
   const exported=await request(`/drafts/${draft.id}/export`);assert.equal(exported.status,200);const html=await exported.text();assert.match(html,/产品品牌/);assert.match(html,/Apple Logo/);assert.match(html,/data:image\/jpeg;base64,/);

@@ -1,5 +1,7 @@
 # 自定义日期专题提醒与产品 Logo · 2026-10-17
 
+> Logo 已按用户要求修正为任意品牌、仅用户上传。最新完整包为 `gzh-uploaded-logos-20261017.zip`，请使用 [新版部署与使用说明](uploaded-logos-deploy-20261017.md)。本页原包保留为历史记录。
+
 源码包：`gzh-reminders-logo-20261017.zip`。这是从 `codex/contextual-online-images` 已提交源码生成的完整更新包；本次没有更新腾讯云、推送 main 或向公众号发送文章。
 
 ## 功能与使用

@@ -5,6 +5,7 @@ import { api,fileSize } from '../api.js';
 import { collectDirectoryMaterials } from '../localMaterialLibrary.js';
 import { searchMaterials } from '../materialSearch.js';
 import { materialCollections,groupMaterialCollections } from '../materialCollections.js';
+import { ImageBrandFields } from './ImageBrandFields.jsx';
 
 const imageTabs=[['all','全部素材'],['image','图片'],['document','文档'],['terminology','品牌术语']];
 const pathKey=path=>JSON.stringify(Array.isArray(path)?path:[]);
@@ -183,6 +184,7 @@ export function MaterialLibrary({materials,selected,onSelect,onRefresh,notify,se
    <label>专题名称（可自行命名或修改）<input value={edit.topicDraft||''} readOnly={edit.sample} onChange={event=>setEdit(current=>({...current,topicDraft:event.target.value}))} placeholder="例如：上海大学 / 体育节"/><small>可直接输入一个专题；用 / 分隔多级专题。保存后会以你的命名为准。</small></label>
    {!!edit.classification?.folderTopicPath?.length&&<p className="helper">文件夹专题：{edit.classification.folderTopicPath.join(' / ')}{edit.classification?.aiTopicPath?.length?` · AI 建议：${edit.classification.aiTopicPath.join(' / ')}`:''}</p>}
    <label>辅助标签<input value={(edit.classification?.tags||[]).join('、')} readOnly={edit.sample} onChange={event=>setClassification('tags',event.target.value.split(/[、,，]/).map(tag=>tag.trim()).filter(Boolean))} placeholder="例如：操场、开幕式、合影"/></label>
+   <ImageBrandFields branding={edit.classification?.branding} readOnly={edit.sample} onChange={value=>setClassification('branding',value)}/>
    <label>活动名称<input value={edit.classification?.eventName||''} readOnly={edit.sample} onChange={event=>setClassification('eventName',event.target.value)} placeholder="例如：春季校园体育节"/></label>
    <label>活动日期<input type="date" value={edit.classification?.eventDate||''} readOnly={edit.sample} onChange={event=>setClassification('eventDate',event.target.value||null)}/></label>
    <label>图片时间<input type="date" value={edit.capturedAt||''} readOnly={edit.sample} onChange={event=>setEdit({...edit,capturedAt:event.target.value||null,capturedAtSource:event.target.value?'manual':null})}/><small>优先来自图片属性或文件名；修改后会标记为手动补充。</small></label>

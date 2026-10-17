@@ -36,6 +36,14 @@ const normalizeDate=value=>{
   return date.getUTCFullYear()===year&&date.getUTCMonth()+1===month&&date.getUTCDate()===day?value:null;
 };
 const topicKey=topicPath=>JSON.stringify(normalizeTopicPath(topicPath));
+const manualBranding=input=>{
+ if(!input||typeof input!=='object'||Array.isArray(input)||!['logo','product','other'].includes(input.role))throw new AppError('请选择有效的图片用途。',422);
+ const name=typeof input.name==='string'?input.name.normalize('NFKC').trim():'';
+ if(name.length>80||/[\u0000-\u001f\u007f]/.test(name)||input.role==='logo'&&!name)throw new AppError('品牌 Logo 需要填写 1 至 80 字的品牌名称。',422);
+ const aliases=input.aliases===undefined?[]:input.aliases;
+ if(!Array.isArray(aliases)||aliases.length>8||aliases.some(a=>typeof a!=='string'||a.trim().length>80||/[\u0000-\u001f\u007f]/.test(a)))throw new AppError('品牌别名最多填写 8 个，每个不超过 80 字。',422);
+ return {role:input.role,name:input.role==='other'?'':name,aliases:input.role==='other'?[]:[...new Set(aliases.map(a=>a.normalize('NFKC').trim()).filter(Boolean))],confidence:1,source:'manual'};
+};
 const imageClassification=asset=>asset.classification||{};
 const imageTimelineDate=asset=>asset.capturedAt||null;
 const imageTimelineYear=asset=>imageTimelineDate(asset)?.slice(0,4)||'';
@@ -184,6 +192,7 @@ export function createApp(config,store){
   const referenced=existing?isReferenced(existing,workspace):false;
   assertCapacity(current,req.file.size,existing&&!referenced?existing.id:null);
   const asset=await processUploadedMaterial(req,sourceKey);
+  if(existing?.classification?.branding?.source==='manual')asset.classification={...asset.classification,branding:existing.classification.branding};
   let resultStatus='created';
   if(existing&&!referenced){
     const oldFilename=existing.filename;
@@ -229,6 +238,7 @@ export function createApp(config,store){
       eventName:String(patch.eventName??classification.eventName??'').slice(0,120),
       editionLabel:String(patch.editionLabel??classification.editionLabel??'').trim().slice(0,80),
       eventDate:patch.eventDate===undefined?(classification.eventDate||null):normalizeDate(patch.eventDate),
+      ...(patch.branding===undefined?{}:{branding:manualBranding(patch.branding)}),
       status:aiRunning?classification.status:'confirmed',
       confidence:aiRunning?classification.confidence:1,
       topicSource:topicChanged||!aiRunning&&nextTopicPath.length?'manual':classification.topicSource||null,
@@ -243,7 +253,7 @@ export function createApp(config,store){
   if(['queued','processing'].includes(a.classification?.status))return res.json(publicAsset(a));
   auth.limit(`classify:${req.user.materialWorkspace}`,20,3600000);
   const selectedTopic=['folder','manual'].includes(a.classification?.topicSource)?a.classification.topicPath||[]:[];
-  const updated=await materialStore.put(a.id,req.user.materialWorkspace,{...a,classification:{...waitingClassification(true),topicPath:selectedTopic,folderTopicPath:a.classification?.folderTopicPath||[],topicSource:a.classification?.topicSource||null}});
+  const updated=await materialStore.put(a.id,req.user.materialWorkspace,{...a,classification:{...waitingClassification(true),topicPath:selectedTopic,folderTopicPath:a.classification?.folderTopicPath||[],topicSource:a.classification?.topicSource||null,...(a.classification?.branding?.source==='manual'?{branding:a.classification.branding}:{})}});
   res.json(publicAsset(updated));
   classifier.enqueue(req.user.materialWorkspace,a.id);
  });
@@ -376,7 +386,7 @@ export function createApp(config,store){
    placeArticleImages(generated,imageReview.assets.filter(a=>a.kind==='image'),{fillMissing:false,maxCount:imageQuantity(prompt).count});
    const missingFacts=[...(generated.missingFacts||[])];
    if(!hasFacts)missingFacts.push(`缺少已核实的${eventName}活动资料，请补充真实时间、地点和内容。`);
-   const article=await withMaterialLock(materialWorkspace,()=>attachArticleBrandLogo({draft:{...generated,missingFacts:[...new Set(missingFacts)].slice(0,30),imageReview:{status:imageReview.status,reviewedCount:imageReview.reviewedCount}},assets:brandingAssets,prompt,materialWorkspace,materialStore,storage}));
+   const article=await withMaterialLock(materialWorkspace,()=>attachArticleBrandLogo({draft:{...generated,missingFacts:[...new Set(missingFacts)].slice(0,30),imageReview:{status:imageReview.status,reviewedCount:imageReview.reviewedCount}},assets:brandingAssets,prompt,materialWorkspace,materialStore,storage,model:snapshot}));
    requireReminderLibrary();
    store.put('draft',draftId,workspace,{...article,id:draftId,prompt,demo:false,status:'local',materialWorkspace,risks:inspectArticle(article),sourceSnapshots:relevant.filter(a=>!isArticleBrandLogoAsset(a)).map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||''})),...(reminder.test?{reminderTest:reminder.test}:{}),createdAt:new Date().toISOString(),parentId:null});
    return {draftId,status:'local',note:'草稿已保存在工作空间，请核对事实和图片后再决定是否同步公众号。'};
@@ -432,7 +442,10 @@ export function createApp(config,store){
     const matchedImages=matchedTopicPath?assets.filter(a=>a.kind==='image'&&topicContains(a,matchedTopicPath)):[];
     placeArticleImages(generated,assets.filter(a=>a.kind==='image'),{fillMissing:matchedImages.length>0,maxCount:imageQuantity(prompt).count});
     if(imageSelection)imageSelection.placedCount=new Set([generated.coverAssetId,...generated.sections.map(s=>s.imageId)].filter(Boolean)).size;
-    if(!demo)generated=await withMaterialLock(materialWorkspace,()=>attachArticleBrandLogo({draft:generated,assets:brandingAssets,prompt,materialWorkspace,materialStore,storage}));
+    if(!demo)generated=await withMaterialLock(materialWorkspace,()=>attachArticleBrandLogo({draft:generated,assets:brandingAssets,prompt,materialWorkspace,materialStore,storage,model:snapshot}));
+    const currentAccount=auth.resolve(req.token);
+    if(!currentAccount||currentAccount.workspace!==workspace)throw new AppError('登录已变化，请重新登录后生成。',401);
+    if(materialWorkspace!==workspace&&!libraries.member(currentAccount.email,materialWorkspace))throw new AppError('已无法访问本篇使用的素材库，请重新选择。',403);
     const id=randomUUID();let draft=store.put('draft',id,workspace,{...generated,id,prompt,demo,status:'local',materialWorkspace,matchedTopicPath,imageSelection,imageReview:{status:imageReview.status,reviewedCount:imageReview.reviewedCount},risks:inspectArticle(generated),sourceSnapshots:assets.map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||'',visibleEvidence:a.articleVision||null})),createdAt:new Date().toISOString(),parentId:previous?.id||null});
     if(!demo)draft=await onlineImages.supplement(req,res,draft,snapshot,assets,req.body.useOnlineImages===true);
     if(req.body.autoSync&&!demo&&!matchedImages.length&&!req.body.useOnlineImages){try{draft=await sync(req.user,id);}catch(error){draft={...store.get('draft',id,workspace),syncError:error.message};store.put('draft',id,workspace,draft);}}

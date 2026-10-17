@@ -1,5 +1,10 @@
 # Product-brand logo assets
 
+Historical catalog from the first three-brand prototype. Since the user's
+2026-10-17 correction, newly generated articles use uploaded Logos only; the
+runtime does not import this catalog. Existing drafts and their copied assets
+are preserved. The provenance below documents that older release.
+
 Retrieved and visually checked on 2026-10-15. These exact official marks identify
 the product brand in a small, explicitly labelled article block. They do not
 identify the article publisher or imply approval, sponsorship, or affiliation.
