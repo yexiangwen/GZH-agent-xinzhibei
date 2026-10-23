@@ -13,3 +13,7 @@ createRoot(document.getElementById("root")).render(
     <App />
   </React.StrictMode>,
 );
+
+import "./template-workshop.css";
+
+import './article-editing.css';

@@ -1,3 +1,13 @@
+import {withLibraryOwnerWechat} from './libraryOwnerWechat.mjs';
+import { createLibraryDraftStore } from './libraryDrafts.mjs';
+import {createGenerationJobs} from './generation-jobs.mjs';
+import {mountGenerationRoutes} from './generation-routes.mjs';
+import {articleProgress} from '../shared/article-progress.mjs';
+import { createWechatConnections } from './wechat-connections.mjs';
+import { mountWechatConnectionRoutes,wechatRequestUser } from './wechat-connection-routes.mjs';
+import { createTemplates } from './templates.mjs';
+import { mountTemplateRoutes } from './template-routes.mjs';
+import { createWechatSettings } from './wechat-settings.mjs';
 import express from 'express';
 import multer from 'multer';
 import { createMailSettings } from './mail-settings.mjs';
@@ -72,14 +82,21 @@ export function createApp(config,store){
  const materialStore=config.materialStore||createSqliteMaterialRepository(store);
  const modelSettings=createModelSettings(store,config);
  const libraries=createMaterialLibraries(store);
+ store=createLibraryDraftStore(store,libraries);
  const materialModel=libraryId=>modelSettings.resolve(libraries.ownerWorkspace(libraryId));
  const visionAvailable=libraryId=>{try{return visionReady(materialModel(libraryId));}catch{return false;}};
  const classifier=createMaterialClassificationQueue(config,materialStore,storage,store,materialModel);
+ const templates=createTemplates({store,modelFor:workspace=>modelSettings.resolve(workspace)});
  app.locals.classifier=classifier;
  const cookieName='studio_session',secure=config.origin?.startsWith('https:');
  const mail=config.mail||createMailSettings(store,config);
  const auth=createAuth(store,config,(email,code)=>mail.send(email,code));
- const wechat=createWechat({...config,storage},store,materialStore),inspiration=createInspiration(config,store),generating=new Set();
+ const wechatSettings=createWechatSettings(store,config);
+ const connections=withLibraryOwnerWechat(createWechatConnections(store,libraries,wechatSettings),{store,libraries,personal:wechatSettings});
+ const connectionFor=(user,draft)=>connections.resolve(user,draft===undefined?connections.current(user):connections.targetForDraft(user,draft));
+ const wechat=createWechat({...config,storage,wechatSettings,connectionFor},store,materialStore),inspiration=createInspiration(config,store),generating=new Set();
+ const generationJobs=createGenerationJobs({locks:generating,lookupCompleted:(user,id)=>{const draft=store.list('draft',user.workspace).find(d=>d.generationId===id);return draft?{draft,fingerprint:draft.generationFingerprint}:null;}});
+ app.locals.generationJobs=generationJobs;
  app.locals.inspiration=inspiration;
  app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin'});next();});
  app.use('/api',(req,res,next)=>{
@@ -100,14 +117,15 @@ export function createApp(config,store){
  });
  const setSession=(res,s)=>res.cookie(cookieName,s.token,{httpOnly:true,sameSite:'strict',secure,maxAge:7*86400000,path:'/'});
  const status=user=>{
+  const wechatTarget=user?connections.read(user):null;
   let model={},modelError=null;if(user){try{model=modelSettings.resolve(user.workspace);}catch(e){modelError=e.message;}}
-  return {mode:config.mode,origin:config.origin,ai:modelReady(model),vision:user?visionAvailable(user.materialWorkspace):false,provider:model.provider||null,modelError,email:mail.read().configured,wechat:wechat.ready(user),search:Boolean(config.tavilyKey),accountName:config.wechatName||'品牌公众号',model:model.aiModel||null};
+  return {mode:config.mode,origin:config.origin,ai:modelReady(model),vision:user?visionAvailable(user.materialWorkspace):false,provider:model.provider||null,modelError,email:mail.read().configured,wechat:wechat.ready(user),search:Boolean(config.tavilyKey),accountName:(user?connections.read(user).name:'')||'品牌公众号',wechatScope:user?connections.read(user).scope:null,wechatConnectionId:user?connections.read(user).connectionId:null,wechatTarget:wechatTarget?{...wechatTarget,shared:!wechatTarget.canManage,accountName:wechatTarget.name}:null,model:model.aiModel||null};
  };
  app.get('/api/bootstrap',(req,res)=>res.json({user:req.user,libraries:req.user?libraries.list(req.user):null,services:status(req.user),sampleArticle,sampleMaterials,season:seasonAt()}));
  app.post('/api/auth/demo',(req,res)=>{auth.limit(`demo:${req.ip}`,30,600000);const s=auth.demo();setSession(res,s);res.json({email:s.email,workspace:s.workspace});});
  app.post('/api/auth/code',async(req,res)=>{if(!mail.read().configured)throw new AppError('邮件服务尚未配置，请先配置 SMTP。',503);res.json(await auth.send(req.body.email,req.ip));});
- app.post('/api/auth/verify',(req,res)=>{auth.limit(`verify-ip:${req.ip}`,60,600000);const s=auth.verify(req.body.email,req.body.code);setSession(res,s);res.json({email:s.email,workspace:s.workspace});});
- app.post('/api/auth/logout',(req,res)=>{auth.logout(req.token);res.clearCookie(cookieName,{httpOnly:true,sameSite:'strict',secure,path:'/'});res.json({ok:true});});
+ app.post('/api/auth/verify',(req,res)=>{auth.limit(`verify-ip:${req.ip}`,60,600000);const s=auth.verify(req.body.email,req.body.code);generationJobs.stopSession(req.token);auth.logout(req.token);setSession(res,s);res.json({email:s.email,workspace:s.workspace});});
+ app.post('/api/auth/logout',(req,res)=>{generationJobs.stopSession(req.token);auth.logout(req.token);res.clearCookie(cookieName,{httpOnly:true,sameSite:'strict',secure,path:'/'});res.json({ok:true});});
  const localAdmin=(req,res,next)=>{if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)||!['127.0.0.1','localhost'].includes(req.hostname)||req.headers.forwarded||req.headers['x-forwarded-for'])return res.status(403).json({error:'邮件服务只能在服务器本机配置。'});next();};
  app.get('/api/mail-settings',localAdmin,(req,res)=>res.json(mail.read()));
  app.put('/api/mail-settings',localAdmin,(req,res)=>{auth.limit(`mail-save:${req.ip}`,30,600000);res.json(mail.save(req.body));});
@@ -119,7 +137,20 @@ export function createApp(config,store){
  app.post('/api/material-libraries/:id/activate',(req,res)=>res.json(libraries.choose(req.user,req.params.id)));
  app.post('/api/material-libraries/:id/invites',(req,res)=>{auth.limit(`library-invite:${req.user.email}`,20,3600000);res.status(201).json(libraries.invite(req.user,req.params.id));});
  mountModelSettingsRoutes(app,modelSettings,auth);
- app.get('/api/services',(req,res)=>res.json(status(req.user)));
+ mountTemplateRoutes(app,templates,auth);
+ app.get('/api/wechat-settings',(req,res)=>res.json(wechatSettings.read(req.user)));
+ app.put('/api/wechat-settings',(req,res)=>{auth.limit(`wechat-save:${req.user.workspace}`,30,600000);res.json(connections.savePersonal(req.user,req.body));});
+ const wechatTesting=new Set();
+ app.post('/api/wechat-settings/test',async(req,res)=>{
+  const user=req.user,revision=req.body.revision;
+  if(wechatSettings.read(user).revision!==revision)throw new AppError('公众号配置已更新，请刷新后重试。',409);
+  if(wechatTesting.has(user.workspace))throw new AppError('正在测试公众号连接，请稍候。',409);
+  if(!wechatSettings.read(user).configured)throw new AppError('请先保存公众号配置。',422);
+  auth.limit(`wechat-test:${user.workspace}`,5,600000);wechatTesting.add(user.workspace);
+  try{let result;try{await wechat.test(user,{wechatTarget:connections.personalTarget(user)});result={ok:true,message:'已连接微信，草稿接口权限检查通过。',at:new Date().toISOString()};}catch(e){result={ok:false,message:e instanceof AppError?e.message:'连接未完成，请检查网络后重试。',at:new Date().toISOString()};}res.json(wechatSettings.recordTest(user,revision,result));}finally{wechatTesting.delete(user.workspace);}
+ });
+ mountWechatConnectionRoutes(app,{connections,store,auth,wechat,libraries});
+ app.get('/api/services',(req,res)=>{const user=wechatRequestUser(req,libraries);res.json({...status(user),workspaceId:user.workspace,libraryId:user.materialWorkspace,contextLibraryId:user.materialWorkspace});});
  app.get('/api/materials',async(req,res)=>res.json((await materialStore.list(req.user.materialWorkspace)).map(x=>({...x,url:x.kind==='image'?`/api/materials/${x.id}/file`:undefined}))));
  app.get('/api/material-topics',async(req,res)=>{
   const workspace=req.user.materialWorkspace,groups=new Map();
@@ -307,6 +338,7 @@ export function createApp(config,store){
   const copy=d.status==='synced',id=copy?randomUUID():d.id;
   const updatedAt=new Date(Math.max(Date.now(),Date.parse(d.updatedAt||d.createdAt)+1)).toISOString();
   const {mediaId,syncedAt,syncError,...metadata}=d;
+  const latestSharedDraft=store.get('draft',d.id,workspace);if(!latestSharedDraft)throw new AppError('草稿不存在。',404);if((latestSharedDraft.updatedAt||latestSharedDraft.createdAt)!==(d.updatedAt||d.createdAt)||latestSharedDraft.status!==d.status)throw new AppError('文章已发生变化，请重新打开最新草稿后编辑。',409);
   const saved=store.put('draft',id,workspace,{...metadata,...content,id,status:'local',updatedAt,risks:inspectArticle(content),...(copy?{parentId:d.id,createdAt:updatedAt}:{})});
   res.status(copy?201:200).json(saved);
  });
@@ -316,6 +348,7 @@ export function createApp(config,store){
   store.remove('draft',d.id,req.user.workspace);res.json({ok:true,message:'本地记录已删除；微信草稿不受影响。'});
  });
  app.get('/api/drafts/:id/export',async(req,res)=>{
+ const mayExport=store.captureDraftAccess?.(req.params.id,req.user.workspace);
   const d=store.get('draft',req.params.id,req.user.workspace);if(!d)throw new AppError('草稿不存在。',404);
   const urls={},embeds={},exportImages=[],buffers=new Map();
   for(const id of new Set([d.coverAssetId,...d.sections.map(s=>s.imageId),d.brandLogo?.assetId].filter(Boolean))){
@@ -325,9 +358,10 @@ export function createApp(config,store){
   }
   const exportDraft={...d,sections:d.sections.map(s=>({...s}))};
   placeArticleImages(exportDraft,await enrichStoredImages(exportImages,{read:async filename=>buffers.get(filename)},fingerprintCache),{fillMissing:false});
+  if(mayExport?!mayExport():!store.get('draft',d.id,req.user.workspace))throw new AppError('素材库权限已变化，请重新打开草稿。',403);
   let html=renderArticle(exportDraft,urls);for(const [url,data]of Object.entries(embeds))html=html.replaceAll(url,data);
   res.type('html');res.set('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(d.title)}.html`);
-  res.send(`<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(d.title)}</title><body style="max-width:720px;margin:40px auto;padding:16px;font-family:sans-serif"><h1>${escapeHtml(d.title)}</h1><p>${escapeHtml(d.digest)}</p>${d.demo?'<p>流程演示文章，请勿直接用作真实宣传内容。</p>':''}${html}</body></html>`);
+  res.send(`<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(d.title)}</title><body style="max-width:720px;margin:40px auto;padding:16px;font-family:sans-serif"><h1>${escapeHtml(d.title)}</h1>${d.templateSnapshot?'':`<p>${escapeHtml(d.digest)}</p>`}${d.demo?'<p>流程演示文章，请勿直接用作真实宣传内容。</p>':''}${html}</body></html>`);
  });
  app.get('/api/drafts/:id/brand-logo',async(req,res)=>{
   const resolve=()=>{
@@ -343,17 +377,24 @@ export function createApp(config,store){
   if(latest.draft.brandLogo.assetId!==asset.id||latest.library!==context.library)throw new AppError('品牌标识已变化，请刷新。',409);
   res.type(asset.mime||'image/jpeg').send(bytes);
  });
- const sync=async(user,id)=>{
-  if(!wechat.ready(user))throw new AppError('当前工作空间尚未连接公众号，请在设置中查看接入要求。',503,'not_configured');
+ const sync=async(user,id,token)=>{
+ if(!store.ownsDraft(id,user.workspace))throw new AppError('草稿不存在。',404);
+  const selectedDraft=store.get('draft',id,user.workspace);
+  if(!selectedDraft)throw new AppError('草稿不存在。',404);
+  const target=connections.targetForDraft(user,selectedDraft),connection=target?connections.resolve(user,target):null;
+  if(!wechat.ready(user,selectedDraft))throw new AppError('当前工作空间尚未连接公众号，请在设置中查看接入要求。',503,'not_configured');
   const draft=store.get('draft',id,user.workspace);
   if(draft&&!libraries.member(user.email,draft.materialWorkspace||user.workspace)&&draft.materialWorkspace!==user.workspace)throw new AppError('你已无法访问这篇草稿使用的素材库。',403);
+  const validate=()=>{const account=auth.resolve(token);if(!account||account.workspace!==user.workspace)throw new AppError('请重新登录后同步。',401);if((selectedDraft.materialWorkspace||user.workspace)!==user.workspace&&!libraries.member(account.email,selectedDraft.materialWorkspace))throw new AppError('你已无法访问原素材库。',403);const current=connections.resolve(account,target);if(!current||current.revision!==connection.revision||current.wechatSecret!==connection.wechatSecret)throw new AppError('公众号配置已更新，请重新确认后同步。',409);};
   return syncDraft(store,user.workspace,id,async(onSend,lockedDraft)=>{
+   validate();
    const cleanDraft={...lockedDraft,sections:lockedDraft.sections.map(s=>({...s}))};
    const imageIds=[...new Set([lockedDraft.coverAssetId,...lockedDraft.sections.map(s=>s.imageId)].filter(Boolean))];
    const images=await Promise.all(imageIds.map(imageId=>materialStore.get(imageId,lockedDraft.materialWorkspace||user.workspace)));
    if(images.some(a=>!a||a.kind!=='image'))throw new AppError('文章图片已不存在，请重新选择素材。',422);
    placeArticleImages(cleanDraft,await enrichStoredImages(images,storage,fingerprintCache),{fillMissing:false});
-   return wechat.publish(user,cleanDraft,onSend);
+   validate();
+   return wechat.publish(user,cleanDraft,onSend,validate);
   });
  };
  const draftFromReminder=async reminder=>{
@@ -361,6 +402,8 @@ export function createApp(config,store){
   const existing=store.get('draft',draftId,workspace);
   if(existing)return {draftId,status:existing.status,note:'草稿已保存，请打开草稿记录核对。'};
   if(generating.has(workspace))throw new AppError('当前工作空间正在生成另一篇文章，请稍后重试。',409);
+  generating.add(workspace);
+  try{
   const snapshot=modelSettings.resolve(workspace);
   if(!modelReady(snapshot))throw new AppError(snapshot.managed?'服务器文章模型暂不可用，请联系维护者。':'文章生成模型尚未配置，请先在工作空间设置中连接模型。',503);
   const custom=reminder.context?.isCustom;
@@ -369,6 +412,7 @@ export function createApp(config,store){
   const materialWorkspace=reminder.context?.materialWorkspace||(owner?libraries.active(owner):workspace);
   const requireReminderLibrary=()=>{if(materialWorkspace!==workspace&&(!owner||!libraries.member(owner.email,materialWorkspace)))throw new AppError('已无法访问提醒所选的素材库，请重新设置提醒。',403);};
   requireReminderLibrary();
+  const reminderUser=owner?{...owner,materialWorkspace}:null,reminderWechatTarget=reminderUser?connections.current(reminderUser):null;
   const all=await materialStore.list(materialWorkspace);
   const eventNames=custom?[reminder.context.topic]:eventName.split(' × ');
   const relevant=all.filter(asset=>{
@@ -378,8 +422,6 @@ export function createApp(config,store){
    return eventNames.some(name=>words.includes(name)||name.includes('节')&&words.includes(name.replace('节',''))||custom&&(normalizeTopicPath(imageClassification(asset).topicPath).some(part=>name===part)||normalizeTopicPath(imageClassification(asset).topicPath).join(' / ')===name));
   }).sort((a,b)=>recommendationScore(b,prompt,[])-recommendationScore(a,prompt,[])).slice(0,20);
   const hasFacts=relevant.some(asset=>asset.kind==='document'&&asset.text?.trim());
-  generating.add(workspace);
-  try{
    const brandingAssets=relevant.slice();
    const imageReview=await reviewArticleImages(snapshot,{prompt,assets:await enrichStoredImages(relevant.filter(a=>!isArticleBrandLogoAsset(a)),storage,fingerprintCache),storage});
    const generated=await (config.articleGenerator||generateArticle)(snapshot,{prompt,assets:imageReview.assets,previous:null,season:seasonAt(),trends:[]});
@@ -388,29 +430,36 @@ export function createApp(config,store){
    if(!hasFacts)missingFacts.push(`缺少已核实的${eventName}活动资料，请补充真实时间、地点和内容。`);
    const article=await withMaterialLock(materialWorkspace,()=>attachArticleBrandLogo({draft:{...generated,missingFacts:[...new Set(missingFacts)].slice(0,30),imageReview:{status:imageReview.status,reviewedCount:imageReview.reviewedCount}},assets:brandingAssets,prompt,materialWorkspace,materialStore,storage,model:snapshot}));
    requireReminderLibrary();
-   store.put('draft',draftId,workspace,{...article,id:draftId,prompt,demo:false,status:'local',materialWorkspace,risks:inspectArticle(article),sourceSnapshots:relevant.filter(a=>!isArticleBrandLogoAsset(a)).map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||''})),...(reminder.test?{reminderTest:reminder.test}:{}),createdAt:new Date().toISOString(),parentId:null});
+   if(reminderUser&&connections.key(connections.current(reminderUser))!==connections.key(reminderWechatTarget))throw new AppError('公众号目标已变化，请重新生成提醒草稿。',409);
+   store.put('draft',draftId,workspace,{...article,wechatTarget:reminderWechatTarget,id:draftId,prompt,demo:false,status:'local',materialWorkspace,risks:inspectArticle(article),sourceSnapshots:relevant.filter(a=>!isArticleBrandLogoAsset(a)).map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||''})),...(reminder.test?{reminderTest:reminder.test}:{}),createdAt:new Date().toISOString(),parentId:null});
    return {draftId,status:'local',note:'草稿已保存在工作空间，请核对事实和图片后再决定是否同步公众号。'};
   }finally{generating.delete(workspace);}
  };
  const reminders=createReminders({store,mail,origin:config.origin,clock:config.reminderClock,generate:draftFromReminder});
  app.locals.reminders=reminders;
- app.post('/api/drafts/:id/sync',async(req,res)=>res.json(await sync(req.user,req.params.id)));
- app.post('/api/generate',async(req,res)=>{
+ app.post('/api/drafts/:id/sync',async(req,res)=>res.json(await sync(req.user,req.params.id,req.token)));
+ const generateRequest=async(req,res,task)=>{
+  task.check();
   const {workspace,materialWorkspace}=req.user,prompt=String(req.body.prompt||'').trim(),demo=req.body.demo===true;
   const snapshot=demo?null:modelSettings.resolve(workspace);
+  const wechatTarget=connections.current(req.user);
+  const guard=()=>{task.check();const current=auth.resolve(req.token);if(!current||current.workspace!==workspace)throw new AppError('登录已变化，生成已停止。',401);if(libraries.active(current)!==materialWorkspace||materialWorkspace!==workspace&&!libraries.member(current.email,materialWorkspace))throw new AppError('素材库已变化，生成已停止。',409);if(connections.key(connections.current({...current,materialWorkspace}))!==connections.key(wechatTarget))throw new AppError('公众号目标已变化，请重新确认。',409);};
+  const cleanups=[],finalizers=[];let committed=false;
+  task.stage('materials');
   if(!prompt||prompt.length>6000)throw new AppError('请填写 1–6000 字的创作需求。');
   if(demo&&config.mode!=='demo')throw new AppError('正式模式不支持演示生成。',403);
-  if(generating.has(workspace))throw new AppError('当前有文章正在生成，请稍候。',409);
+  auth.limit(`generate:${workspace}`,30,3600000);
   const ids=Array.isArray(req.body.assetIds)?[...new Set(req.body.assetIds)]:[];
   if(ids.length>20)throw new AppError('每篇文章最多选择 20 份素材。');
   const assets=await Promise.all(ids.map(async id=>await materialStore.get(id,materialWorkspace)||(demo?sampleMaterials.find(x=>x.id===id):null)));
+  guard();
   if(assets.some(a=>!a))throw new AppError('部分素材不存在或无权使用，请重新选择。',404);
   const automaticIds=new Set(Array.isArray(req.body.automaticImageIds)?req.body.automaticImageIds.filter(id=>assets.some(a=>a.id===id&&a.kind==='image')):[]);
   const manualImages=assets.filter(a=>a.kind==='image'&&!automaticIds.has(a.id)&&!isArticleBrandLogoAsset(a));
   let matchedTopicPath=null,imageSelection=null;
   if(!demo&&!manualImages.length){
-   const all=await materialStore.list(materialWorkspace);
-   const match=await recommendStoredImages(prompt,all,storage,fingerprintCache);
+   const all=await materialStore.list(materialWorkspace);guard();
+   const match=await recommendStoredImages(prompt,all,storage,fingerprintCache);guard();
    matchedTopicPath=match.topicPath;
    for(let i=assets.length-1;i>=0;i--)if(automaticIds.has(assets[i].id))assets.splice(i,1);
    assets.push(...match.assets.filter(a=>!assets.some(existing=>existing.id===a.id)).slice(0,Math.max(0,20-assets.length)));
@@ -423,34 +472,47 @@ export function createApp(config,store){
   // Legacy clients identify all selected photos as automatic using the flag.
   // Keep their selections intact and retain the review-before-sync behavior.
   if(!demo&&req.body.autoSelectImages===true&&manualImages.length){
-   const legacyMatch=await recommendStoredImages(prompt,assets,storage,fingerprintCache);
+   const legacyMatch=await recommendStoredImages(prompt,assets,storage,fingerprintCache);guard();
    matchedTopicPath=legacyMatch.topicPath;
   }
   const previous=req.body.previousId?store.get('draft',req.body.previousId,workspace):null;
   if(req.body.previousId&&!previous)throw new AppError('原文章不存在。',404);
-  auth.limit(`generate:${workspace}`,30,3600000);generating.add(workspace);
+  const template=templates.selection(workspace,req.body.templateId,previous);
+  guard();
   try{
     const brandingAssets=assets.slice();
     for(let i=assets.length-1;i>=0;i--)if(isArticleBrandLogoAsset(assets[i]))assets.splice(i,1);
     let imageReview={status:'metadata',reviewedCount:0};
     if(!demo){
+     task.stage('images');guard();
      const enriched=await enrichStoredImages(assets,storage,fingerprintCache);
-     imageReview=await reviewArticleImages(snapshot,{prompt,assets:enriched,storage});
+     guard();imageReview=await reviewArticleImages(snapshot,{prompt,assets:enriched,storage,signal:task.signal});guard();
      assets.splice(0,assets.length,...imageReview.assets);
     }
-    let generated=demo?demoArticle(prompt,assets,previous):await generateArticle(snapshot,{prompt,assets,previous,season:req.body.useTrends?seasonAt():null,useOnlineImages:req.body.useOnlineImages===true});
+    guard();task.stage('writing');
+    let generated=demo?demoArticle(prompt,assets,previous):await generateArticle(snapshot,{prompt,assets,previous,season:req.body.useTrends?seasonAt():null,useOnlineImages:req.body.useOnlineImages===true,signal:task.signal,onText:text=>{guard();task.preview(articleProgress(text));},onStage:stage=>task.stage(stage)});
+    guard();task.stage('layout');
     const matchedImages=matchedTopicPath?assets.filter(a=>a.kind==='image'&&topicContains(a,matchedTopicPath)):[];
     placeArticleImages(generated,assets.filter(a=>a.kind==='image'),{fillMissing:matchedImages.length>0,maxCount:imageQuantity(prompt).count});
     if(imageSelection)imageSelection.placedCount=new Set([generated.coverAssetId,...generated.sections.map(s=>s.imageId)].filter(Boolean)).size;
-    if(!demo)generated=await withMaterialLock(materialWorkspace,()=>attachArticleBrandLogo({draft:generated,assets:brandingAssets,prompt,materialWorkspace,materialStore,storage,model:snapshot}));
+    if(!demo)generated=await withMaterialLock(materialWorkspace,()=>attachArticleBrandLogo({draft:generated,assets:brandingAssets,prompt,materialWorkspace,materialStore,storage,model:snapshot,signal:task.signal}));
+    guard();
     const currentAccount=auth.resolve(req.token);
     if(!currentAccount||currentAccount.workspace!==workspace)throw new AppError('登录已变化，请重新登录后生成。',401);
     if(materialWorkspace!==workspace&&!libraries.member(currentAccount.email,materialWorkspace))throw new AppError('已无法访问本篇使用的素材库，请重新选择。',403);
-    const id=randomUUID();let draft=store.put('draft',id,workspace,{...generated,id,prompt,demo,status:'local',materialWorkspace,matchedTopicPath,imageSelection,imageReview:{status:imageReview.status,reviewedCount:imageReview.reviewedCount},risks:inspectArticle(generated),sourceSnapshots:assets.map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||'',visibleEvidence:a.articleVision||null})),createdAt:new Date().toISOString(),parentId:previous?.id||null});
-    if(!demo)draft=await onlineImages.supplement(req,res,draft,snapshot,assets,req.body.useOnlineImages===true);
-    if(req.body.autoSync&&!demo&&!matchedImages.length&&!req.body.useOnlineImages){try{draft=await sync(req.user,id);}catch(error){draft={...store.get('draft',id,workspace),syncError:error.message};store.put('draft',id,workspace,draft);}}
-    res.status(201).json(draft);
-  }finally{generating.delete(workspace);}
+    if(libraries.active(currentAccount)!==materialWorkspace||connections.key(connections.current({...currentAccount,materialWorkspace}))!==connections.key(wechatTarget))throw new AppError('素材库或公众号目标已变化，请重新确认后生成。',409);
+    const id=randomUUID();let draft={...generated,...template,id,prompt,demo,wechatTarget,status:'local',materialWorkspace,matchedTopicPath,imageSelection,imageReview:{status:imageReview.status,reviewedCount:imageReview.reviewedCount},risks:inspectArticle(generated),sourceSnapshots:assets.map(a=>({id:a.id,name:a.name,text:a.text?.slice(0,12000)||'',description:a.description||'',visibleEvidence:a.articleVision||null})),createdAt:new Date().toISOString(),parentId:previous?.id||null,generationId:task.id,generationFingerprint:task.fingerprint};
+    if(!demo){task.stage('online-images');draft=await onlineImages.supplement(req,res,draft,snapshot,assets,req.body.useOnlineImages===true,{signal:task.signal,validate:guard,transient:true,registerCleanup:fn=>cleanups.push(fn),registerCommit:fn=>finalizers.push(fn)});}
+    guard();task.stage('saving');draft=store.put('draft',id,workspace,draft);task.commit(draft);committed=true;for(const finalize of finalizers)finalize();
+    if(req.body.autoSync&&!demo&&!matchedImages.length&&!req.body.useOnlineImages){try{draft=await sync(req.user,id,req.token);}catch(error){draft={...store.get('draft',id,workspace),syncError:error.message};store.put('draft',id,workspace,draft);}}
+    return draft;
+  }finally{if(!committed)for(const cleanup of cleanups.reverse())await cleanup();}
+ };
+ mountGenerationRoutes(app,{jobs:generationJobs,run:generateRequest,auth,libraries});
+ app.post('/api/generate',async(req,res)=>{
+  const job=generationJobs.start(req.user,randomUUID(),{token:req.token,validate:()=>{if(!auth.resolve(req.token))throw new AppError('请重新登录。',401);},run:task=>generateRequest(req,res,task)});
+  const close=()=>job.abort();res.on('close',close);
+  try{const state=await job.finished;if(state.status!=='completed')throw new AppError(state.error,job.failureStatus||502);res.status(201).json(state.draft);}finally{res.off('close',close);}
  });
  app.get('/api/inspiration',(req,res)=>res.json({season:seasonAt(),trends:inspiration.status()}));
  app.post('/api/inspiration/refresh',async(req,res)=>{auth.limit(`search:${req.user.workspace}`,10,3600000);await inspiration.refresh(true);res.json({season:seasonAt(),trends:inspiration.status()});});

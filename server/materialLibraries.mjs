@@ -46,6 +46,7 @@ export function createMaterialLibraries(store, clock = Date.now) {
   };
   return {
     active, list, member: (email, id) => Boolean(member(email, id)),
+    isOwner: (email, id) => member(email, id)?.role === 'owner',
     ownerWorkspace(id) { const email = db.prepare('SELECT owner_email FROM material_libraries WHERE id=?').get(id)?.owner_email; return email ? db.prepare('SELECT workspace FROM users WHERE email=?').get(email)?.workspace || id : id; },
     create(user, input) {
       requireAccount(user);

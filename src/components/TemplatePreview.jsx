@@ -1,0 +1,3 @@
+import { renderLayoutBody } from '../../shared/article-layout.mjs';
+const sample={digest:'这里展示摘要的字号、颜色与留白。保存模板后，会替换成你自己的内容。',coverAssetId:null,sections:[{heading:'01 从一个清晰的标题开始',text:'这是一段用于查看版式的示例文字。你可以关注正文的字号、行距、对齐方式，以及段落之间的呼吸感。\n模板只保留排版规则，实际内容和配图来自你的创作与素材库。',imageId:'placeholder'},{heading:'02 让阅读有自己的节奏',text:'章节标题、分隔线与图片位置会共同影响阅读节奏。选用这份模板后，新文章也会采用同样的排版。',imageId:null}]};
+export function TemplatePreview({template}){return <div className="template-paper"><h2>把好看的排版，留给下一篇文章</h2><div dangerouslySetInnerHTML={{__html:renderLayoutBody({...sample,templateSnapshot:template.rules},{},{placeholderImages:true})}}/></div>;}

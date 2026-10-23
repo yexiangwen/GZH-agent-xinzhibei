@@ -5,12 +5,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { readFile } from 'node:fs/promises';
 import { transformWithEsbuild } from 'vite';
 import { articleImagePlacements } from '../src/imageSelection.js';
+import { useWechatConnection } from '../src/useWechatConnection.js';
 
 async function component(){
  const file='ArticlePreview.jsx',source=await readFile(new URL('../src/components/'+file,import.meta.url),'utf8');
  const {code}=await transformWithEsbuild(source,file,{loader:'jsx',format:'cjs',jsxFactory:'React.createElement',jsxFragment:'React.Fragment'});
  const module={exports:{}};
- new Function('require','module','exports','React',code)(id=>id==='../imageSelection.js'?{articleImagePlacements}:id==='./OnlineArticleImages.jsx'?{safeImageSource:()=>null}:id.endsWith('.css')?{}:new Proxy({},{get:()=>()=>null}),module,module.exports,React);
+ new Function('require','module','exports','React',code)(id=>id==='react'?React:id==='../useWechatConnection.js'?{useWechatConnection}:id==='../imageSelection.js'?{articleImagePlacements}:id==='./OnlineArticleImages.jsx'?{safeImageSource:()=>null}:id.endsWith('.css')?{}:new Proxy({},{get:()=>()=>null}),module,module.exports,React);
  return module.exports.ArticlePreview;
 }
 test('article preview shows a labelled product brand independently of prose and image placements',async()=>{

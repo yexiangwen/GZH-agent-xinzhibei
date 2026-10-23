@@ -1,3 +1,4 @@
+import { renderLayoutBody } from '../shared/article-layout.mjs';
 import { z } from 'zod';
 
 export class AppError extends Error {
@@ -29,12 +30,13 @@ export function inspectArticle(a) {
     const matches=[...new Set(text.match(rule.pattern)||[])];
     for(const match of matches) risks.push({code:rule.code,level:rule.level,text:match,location,message:rule.message,suggestion:rule.suggestion});
   }
-  for(const fact of a.missingFacts||[]) risks.push({code:'missing-fact',level:'high',text:fact,location:'待审核',message:'此项必要信息尚未核实，请补充用户上传的可靠资料后再同步。',suggestion:'补充资料后重新生成，核对正文与资料是否一致。'});
+  for(const fact of a.missingFacts||[]) risks.push({code:'missing-fact',level:'high',text:fact,location:'待审核',message:'此项必要信息尚未核实，可先存入草稿箱；发布前请补充可靠资料并核实。',suggestion:'补充资料后重新生成，核对正文与资料是否一致。'});
   for(const note of a.reviewNotes||[]) risks.push({code:'review-note',level:'medium',text:note,location:'待审核',message:'这是写作过程中的核查事项，不属于发布正文，也不代表已经审核通过。',suggestion:'确认是否需要补充资料；涉及未证实的结论时，请先删除或修正文稿。'});
   return risks;
 }
 export const escapeHtml=(s='')=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function renderArticle(a,imageUrls={}) {
+  if(a.templateSnapshot)return renderLayoutBody(a,imageUrls);
   const usedUrls=new Set();
   const image=id=>{
     if(!id||!imageUrls[id])return '';

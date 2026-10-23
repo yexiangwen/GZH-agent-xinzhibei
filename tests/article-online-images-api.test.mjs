@@ -104,3 +104,7 @@ test('candidate previews and imports are bound to the requesting account',async(
   assert.equal(applied.status,409);assert.equal(f.files.size,0);assert.equal(f.store.list('material','other-workspace').length,0);
  }finally{await f.close();}
 });
+test('rolling back an import preserves a shared image already referenced by another draft',async()=>{
+ let f,changed=false;const repository={get:async(id,w)=>{const a=f.store.get('material',id,w);if(a?.provenance&&!changed){changed=true;f.store.put('draft','other',w,{...f.draft,id:'other',sources:[id],sections:[{...f.draft.sections[0],imageId:id}]});f.store.put('draft','d',w,{...f.draft,updatedAt:'changed'});}return a;},list:async w=>f.store.list('material',w),put:async(id,w,a)=>f.store.put('material',id,w,a),remove:async(id,w)=>f.store.remove('material',id,w)};
+ f=await fixture({model:{materialStore:repository}});try{const found=await(await f.request('/api/drafts/d/online-images/search','POST',{slot:'section',sectionIndex:0,q:'中秋',revision:f.draft.createdAt})).json();const r=await f.request('/api/drafts/d/online-images/apply','POST',{candidateToken:found.assets[0].token,revision:f.draft.createdAt,slot:'section',sectionIndex:0});assert.equal(r.status,409);const other=f.store.get('draft','other','demo-workspace');assert.ok(f.store.get('material',other.sources[0],'demo-workspace'),'referenced shared import must survive rollback');assert.equal(f.files.size,1);}finally{await f.close();}
+});
