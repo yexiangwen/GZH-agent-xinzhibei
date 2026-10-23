@@ -1,0 +1,13 @@
+.preview-edit-hint{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 27px 12px;padding:9px 12px;border-radius:6px;background:#f5f8f4;color:#6f806f;font-size:12px;line-height:1.65;flex-shrink:0}
+.preview-edit-hint .text-button{flex-shrink:0;font-weight:600}
+.preview-pane .article-inline-text{display:block;width:100%;min-height:1.5em;overflow:hidden;resize:none;border:0;border-radius:3px;padding:0;margin:0;background:transparent;font:inherit;letter-spacing:inherit;line-height:inherit;color:inherit;box-shadow:none}
+.preview-pane .article-inline-text:not([readonly]):hover{background:#f5f8f4;outline:1px dashed #b5c9b9;outline-offset:4px;cursor:text}
+.preview-pane .article-inline-text:focus{outline:2px solid #91ad98;outline-offset:4px;background:#f9fbf8}
+.preview-pane .article-inline-text[readonly]{cursor:default}
+.article-body-text{font-size:16px;line-height:1.85;letter-spacing:.1px;margin:0 0 14px;color:#454a4c;white-space:pre-wrap;overflow-wrap:anywhere}
+.article-section h2.empty-heading{border-left:0;padding-left:0;font-size:14px;font-weight:400;color:#92989d;margin-top:16px}
+@media(min-width:1550px){.article-body-text{font-size:17px}}
+@media(min-width:1351px) and (max-width:1549px){.article-body-text{font-size:18px;line-height:1.65}}
+@media(max-width:1350px){.article-body-text{font-size:15px}}
+@media(max-width:1050px) and (min-width:761px){.article-body-text{font-size:14px}}
+@media(max-width:760px){.preview-edit-hint{margin:0 17px 10px;font-size:11px}.article-body-text{font-size:15px}}

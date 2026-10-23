@@ -1,8 +1,16 @@
+import {createConversationGeneration} from '../src/conversationGeneration.js';
+import {createGenerationTransport} from '../src/generationClient.js';
+import * as wechatState from '../src/wechatConnectionState.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import React from 'react';
 import { transformWithEsbuild } from 'vite';
+
+test('service refresh explicitly requests the displayed account and material library',async t=>{
+ const app=await mountApp(bootstrap(verifiedUser));t.after(()=>app.dispose());
+ assert.ok(app.requests.some(r=>r.path==='/services?workspaceId=account-private&libraryId=personal-library'));
+});
 
 const compiledApp = readFile(new URL('../src/App.jsx', import.meta.url), 'utf8').then(source =>
   transformWithEsbuild(source, 'App.jsx', { loader: 'jsx', format: 'cjs', jsxFactory: 'React.createElement', jsxFragment: 'React.Fragment', target: 'es2022' }),
@@ -22,7 +30,7 @@ function bootstrap(user, mode = 'live') {
 // Execute the real App and its effects, stopping at child component boundaries.
 // Deferred API responses let assertions observe the temporary account-clearing
 // render, before a new bootstrap resolves, without a DOM or external services.
-async function mountApp(initialBootstrap, pathname = '/') {
+async function mountApp(initialBootstrap, pathname = '/', overrides = {}) {
   const slots = [];
   const effects = [];
   const bootstrapResponses = [initialBootstrap];
@@ -59,12 +67,14 @@ async function mountApp(initialBootstrap, pathname = '/') {
     },
   };
   const window = {
+    confirm:()=>true,
     location: { hostname: 'workspace.example.test', pathname },
     addEventListener() {}, removeEventListener() {},
     history: { pushState(_state, _unused, path) { window.location.pathname = path; }, replaceState(_state, _unused, path) { window.location.pathname = path; } },
   };
   const api = async (path, options = {}) => {
     requests.push({ path, options });
+    if (overrides.api) { const result=overrides.api(path,options); if(result!==undefined)return result; }
     if (path === '/bootstrap') {
       assert.ok(bootstrapResponses.length, 'An unexpected bootstrap request was made');
       return bootstrapResponses.shift();
@@ -87,6 +97,9 @@ async function mountApp(initialBootstrap, pathname = '/') {
   const require = id => {
     if (id === 'react') return hooks;
     if (id === './api.js') return { api };
+    if (id === './conversationGeneration.js') return {createConversationGeneration};
+    if (id === './generationClient.js') return {createGenerationTransport:overrides.transport?()=>overrides.transport:createGenerationTransport};
+    if (id === './wechatConnectionState.js') return wechatState;
     if (id === './localMaterialLibrary.js') return localLibrary;
     if (id === '@phosphor-icons/react' || id.startsWith('./components/')) return new Proxy({}, { get: (_target, name) => boundary(name) });
     throw new Error(`Unexpected App dependency: ${id}`);
@@ -104,6 +117,7 @@ async function mountApp(initialBootstrap, pathname = '/') {
   }
   const app = {
     requests,
+    element:predicate=>find(predicate,tree),
     queueBootstrap(response) { bootstrapResponses.push(response); },
     component(name) { return find(node => node.type === boundaries.get(name), tree); },
     async flush() {
@@ -188,4 +202,28 @@ test('logout opens email login after the anonymous bootstrap is resolved', async
   await app.flush();
   assert.ok(app.requests.some(request => request.path === '/auth/logout'));
   assert.ok(app.component('LoginModal'), 'A resolved anonymous session must prompt for email login');
+});
+
+test('an upload chosen during generation survives the older completed result',async t=>{
+ const done=deferred(),asset={id:'new-upload',kind:'document',name:'资料',status:'ready'},draft={id:'d',status:'local',title:'标题',digest:'',sections:[],sources:[],materialWorkspace:verifiedUser.materialWorkspace};let uploaded=false;
+ const app=await mountApp({...bootstrap(verifiedUser),services:{mode:'live',ai:true}},'/',{transport:{run:()=>done.promise,cancel:async()=>({status:'cancelled'})},api:(path,options)=>{if(path==='/materials'&&options.method==='POST'){uploaded=true;return asset;}if(path==='/materials')return uploaded?[asset]:[];}});t.after(()=>app.dispose());
+ app.component('Composer').props.setPrompt('原需求');await app.flush();await app.component('Composer').props.onSend();await app.flush();
+ await app.component('Composer').props.onUpload(new Blob(['资料']));await app.flush();assert.deepEqual(app.component('Composer').props.selected,['new-upload']);
+ done.resolve({status:'completed',draft});await app.flush();assert.deepEqual(app.component('Composer').props.selected,['new-upload']);
+});
+
+test('a follow-up received during completion refresh prevents automatic WeChat submission',async t=>{
+ const done=deferred(),refresh=deferred();let block=false;
+ const draft={id:'d',status:'local',title:'标题',digest:'',sections:[],sources:[],materialWorkspace:verifiedUser.materialWorkspace};
+ const app=await mountApp({...bootstrap(verifiedUser),services:{mode:'live',ai:true}},'/',{transport:{run:()=>done.promise,cancel:async()=>({status:'completed',draft})},api:path=>path==='/materials'&&block?refresh.promise:undefined});t.after(()=>app.dispose());
+ app.component('Composer').props.setUseOnlineImages(false);app.component('Composer').props.setPrompt('原需求');await app.flush();await app.component('Composer').props.onSend();await app.flush();block=true;done.resolve({status:'completed',draft});await app.flush();
+ app.component('Composer').props.setPrompt('补充方向');await app.flush();await app.component('Composer').props.onSend();await app.flush();block=false;refresh.resolve([]);await app.flush();
+ assert.ok(!app.requests.some(r=>r.path==='/drafts/d/sync'),'continuous edits must remain local');
+});
+test('deleting the current completed draft clears the next generation base',async t=>{
+ const done=deferred(),calls=[],draft={id:'d',status:'local',title:'标题',digest:'',sections:[],sources:[],materialWorkspace:verifiedUser.materialWorkspace};
+ const app=await mountApp({...bootstrap(verifiedUser),services:{mode:'live',ai:true}},'/',{transport:{run:(_id,body)=>{calls.push(body);return done.promise;},cancel:async()=>({status:'cancelled'})},api:(path,options)=>path==='/drafts/d'&&options.method==='DELETE'?{ok:true}:undefined});t.after(()=>app.dispose());
+ app.component('Composer').props.setPrompt('首稿');await app.flush();await app.component('Composer').props.onSend();await app.flush();done.resolve({status:'completed',draft});await app.flush();
+ app.element(node=>node.type==='button'&&Array.isArray(node.props.children)&&node.props.children.some(child=>child?.type==='span'&&child.props.children==='草稿记录')).props.onClick();await app.flush();await app.component('DraftHistory').props.onDelete(draft);await app.flush();
+ app.element(node=>node.type==='button'&&node.props.className==='brand').props.onClick();await app.flush();app.component('Composer').props.setPrompt('新的完整需求');await app.flush();await app.component('Composer').props.onSend();await app.flush();assert.equal(calls[1].previousId,null);
 });

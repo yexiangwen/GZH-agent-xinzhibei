@@ -6,7 +6,9 @@
 // https://docs.z.ai/guides/llm/glm-5
 // https://docs.z.ai/guides/vlm/glm-4.6v
 // https://cloud.tencent.com/document/product/1823/130051
+// Gemini presets checked 2026-10-19: https://ai.google.dev/gemini-api/docs/models
 const catalogs={
+ gemini:[['gemini-3.8-flash','Gemini 3.8 Flash',true],['gemini-3.5-flash-lite','Gemini 3.5 Flash-Lite',true],['gemini-3.1-pro-preview','Gemini 3.1 Pro（预览版）',true]],
  anthropic:[
   ['claude-sonnet-5-5','Claude Sonnet 5.5',true],
   ['claude-opus-5-5','Claude Opus 5.5',true],

@@ -75,8 +75,8 @@ test('candidate search and save preserve topic and capture-time boundaries and r
   for(const changes of [{slot:'invalid'},{slot:'section',sectionIndex:-1},{slot:'section',sectionIndex:'0'},{slot:'section',sectionIndex:8}])assert.equal((await f.replace(changes)).status,422);
   assert.equal((await f.request('/api/drafts/draft/image-candidates?slot=section&sectionIndex=bad')).status,422);
   assert.equal((await fetch(f.url+'/api/drafts/draft/image-candidates?slot=cover')).status,401);
-  f.store.put('draft','private','foreign',f.original);assert.equal((await f.request('/api/drafts/private/image',{slot:'cover',assetId:'next',revision:f.original.createdAt})).status,404);
-  f.store.put('draft','draft','demo-workspace',{...f.original,materialWorkspace:'foreign'});assert.equal((await f.replace()).status,403);
+  f.store.put('draft','private','foreign',{...f.original,materialWorkspace:'foreign'});assert.equal((await f.request('/api/drafts/private/image',{slot:'cover',assetId:'next',revision:f.original.createdAt})).status,404);
+  f.store.put('draft','draft','demo-workspace',{...f.original,materialWorkspace:'foreign'});assert.equal((await f.replace()).status,404);
  }finally{await f.close();}
 });
 
@@ -136,7 +136,7 @@ test('shared-library replacements follow draft provenance and recheck membership
   assert.equal((await post(`/api/material-libraries/${user.workspace}/activate`,{},cookie)).status,200);assert.equal((await replace()).status,409);
   assert.equal((await post(`/api/material-libraries/${shared.activeId}/activate`,{},cookie)).status,200);
   f.beforeList(()=>f.store.db.prepare('DELETE FROM material_library_members WHERE library_id=? AND email=?').run(shared.activeId,email));
-  assert.equal((await replace()).status,403);assert.deepEqual(f.store.get('draft',draft.id,user.workspace),draft);
+  assert.equal((await replace()).status,404);assert.deepEqual(f.store.get('draft',draft.id,user.workspace),draft);
  }finally{await f.close();}
 });
 

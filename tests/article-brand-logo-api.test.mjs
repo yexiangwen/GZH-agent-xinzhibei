@@ -32,6 +32,6 @@ test('new articles persist a separate logo that exports, blocks deletion and use
   await request('/material-libraries','POST',{name:'另一素材库'});
   assert.equal((await request(`/drafts/${draft.id}/brand-logo`)).status,200);
   assert.equal((await request(`/drafts/${draft.id}/brand-logo`,'GET',null,'token-b')).status,404);
-  revokeOnRead=true;assert.equal((await request(`/drafts/${draft.id}/brand-logo`)).status,403);
+  revokeOnRead=true;assert.equal((await request(`/drafts/${draft.id}/brand-logo`)).status,404);
  }finally{await new Promise(r=>server.close(r));await new Promise(r=>upstream.close(r));store.close();}
 });

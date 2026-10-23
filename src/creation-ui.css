@@ -251,3 +251,24 @@
 @media (max-height: 680px) {
   .creation-grid .asset-recommendation-list { max-height: 96px; }
 }
+
+/* Ongoing article conversation; keep the surrounding creation UI unchanged. */
+.creation-grid .generation-turn { margin-top: 26px; }
+.creation-grid .generation-reply { min-width: 0; }
+.creation-grid .generation-reply-heading { display:flex;align-items:flex-start;justify-content:space-between;gap:12px;position:sticky;top:0;background:#fff;padding:8px 0;z-index:1; }
+.creation-grid .generation-reply-heading h3 { display:flex;align-items:center;gap:8px;margin:0;font-size:16px;line-height:1.6; }
+.creation-grid .stop-generation { display:inline-flex;align-items:center;gap:6px;border:1px solid #cddbcf;border-radius:7px;padding:7px 10px;font-size:13px;color:var(--green);white-space:nowrap; }
+.creation-grid .stop-generation:hover { background:var(--green-soft); }
+.creation-grid .generation-incomplete { font-size:12px;color:#8a928b;margin:4px 0 14px; }
+.creation-grid .generation-text { overflow-wrap:anywhere; }
+.creation-grid .generation-text h4 { font-size:21px;line-height:1.6;margin:18px 0 12px; }
+.creation-grid .generation-text h5 { font-size:17px;line-height:1.7;margin:20px 0 8px;color:#38694b; }
+.creation-grid .generation-text p { white-space:pre-wrap;line-height:1.9;margin-bottom:14px; }
+.creation-grid .generation-digest { color:#7d887f; }
+.creation-grid .generation-queue { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border:1px solid #dce5db;background:#f5f8f2;border-radius:9px;padding:12px 15px;color:var(--green);font-size:13px;margin:20px 0; }
+.creation-grid .generation-send-mode { display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;padding:10px 12px;border-bottom:1px solid #e9eee7;background:#f6f9f3;border-radius:9px 9px 0 0;font-size:12px; }
+.creation-grid .generation-send-mode label { display:flex;align-items:center;gap:8px;color:var(--green); }
+.creation-grid .generation-send-mode select { padding:5px 26px 5px 8px;background:white;font-size:12px; }
+.creation-grid .generation-send-mode small { color:#7e897f;line-height:1.7; }
+.creation-grid .conversation-result-details { margin:24px 0; }
+@media(max-width:600px){.creation-grid .generation-reply-heading{flex-wrap:wrap;gap:8px}.creation-grid .generation-send-mode{gap:5px}.creation-grid .generation-send-mode small{flex-basis:100%}.creation-grid .generation-text h4{font-size:19px}}

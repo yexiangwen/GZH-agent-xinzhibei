@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ArrowUpRight,FileText,Trash,MagnifyingGlass } from '@phosphor-icons/react';
 import { IconButton } from './Shared.jsx';
 import { dateTime } from '../api.js';
-const labels={sample:'示例',local:'本地草稿',synced:'已同步微信',failed:'同步失败',syncing:'正在同步',uncertain:'结果待核实'};
+const labels={sample:'示例',local:'工作区草稿',synced:'已同步微信',failed:'同步失败',syncing:'正在同步',uncertain:'结果待核实'};
 export function DraftHistory({drafts,onOpen,onDelete,onNew}){
  const [query,setQuery]=useState('');const rows=drafts.filter(d=>(d.title+d.prompt).includes(query));
  return <div className="page"><div className="page-title"><div><span className="eyebrow">YOUR STORIES</span><h1>写下的每一个想法，都在这里。</h1><p>重新打开、继续改写，或查看公众号草稿同步状态。</p></div><button className="primary" onClick={onNew}>新建文章</button></div><div className="history-toolbar"><span>{drafts.length} 篇文章</span><label className="search"><MagnifyingGlass size={19}/><input aria-label="搜索草稿" placeholder="搜索标题或创作需求" value={query} onChange={e=>setQuery(e.target.value)}/></label></div>

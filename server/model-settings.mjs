@@ -2,6 +2,7 @@ import { createCipheriv,createDecipheriv,hkdfSync,randomBytes,randomUUID } from 
 import { AppError } from './domain.mjs';
 
 export const providerDefaults={
+ gemini:'https://generativelanguage.googleapis.com/v1beta/openai',
  anthropic:'https://api.anthropic.com/v1',openai:'https://api.openai.com/v1',
  deepseek:'https://api.deepseek.com/v1',glm:'https://open.bigmodel.cn/api/paas/v4',
 };
@@ -16,7 +17,10 @@ export function normalizeModelBase(value){
 
 export function createModelSettings(store,config){
  const serverManaged=config.mode==='live';
- const serverProvider=Object.hasOwn(providerDefaults,config.aiProvider)?config.aiProvider:(/deepseek/i.test(config.aiModel||'')?'deepseek':'openai');
+ const serverProvider=Object.hasOwn(providerDefaults,config.aiProvider)?config.aiProvider:(/^gemini-/i.test(config.aiModel||'')?'gemini':/deepseek/i.test(config.aiModel||'')?'deepseek':'openai');
+ // Gemini can use its official defaults; explicit proxy URLs and model IDs win.
+ // Never reuse a saved DeepSeek key when switching the server provider.
+ config={...config,aiBase:config.aiBase||(serverProvider==='gemini'?providerDefaults.gemini:undefined),aiModel:config.aiModel||(serverProvider==='gemini'?'gemini-3.8-flash':undefined)};
  const serverConfig=()=>({provider:serverProvider,managed:true,aiKey:config.aiKey,aiBase:config.aiBase,aiModel:config.aiModel,visionModel:config.visionModel});
  const requireWorkspaceSettings=()=>{if(serverManaged)throw new AppError('正式网站的模型由服务器统一提供，无需填写 API Key。',403);};
  const key=Buffer.from(hkdfSync('sha256',Buffer.from(config.secret),Buffer.from('studio-model-settings'),Buffer.from('api-key-encryption-v1'),32));
@@ -59,7 +63,7 @@ export function createModelSettings(store,config){
   activate(workspace,provider,revision){requireWorkspaceSettings();const state=edit(workspace,revision);if(provider!==null){providerName(provider);const row=state.providers[provider];if(!row?.baseUrl||!row.model||!decrypt(row.key,workspace,provider))throw new AppError('请先保存 API 地址、密钥和文章模型。',422);}return write(workspace,{...state,activeProvider:provider});},
   resolve(workspace){
    if(serverManaged)return serverConfig();
-   const state=load(workspace);if(!state)return {provider:'openai',aiKey:config.aiKey,aiBase:config.aiBase,aiModel:config.aiModel,visionModel:config.visionModel};
+   const state=load(workspace);if(!state)return {provider:serverProvider,aiKey:config.aiKey,aiBase:config.aiBase,aiModel:config.aiModel,visionModel:config.visionModel};
    if(!state.activeProvider)return {};
    const provider=state.activeProvider,row=state.providers[provider];return {provider,aiKey:decrypt(row.key,workspace,provider),aiBase:row.baseUrl,aiModel:row.model,visionModel:row.visionModel};
   },

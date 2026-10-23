@@ -15,9 +15,29 @@ test('timeout after send remains uncertain and cannot be blindly retried',async(
  assert.equal(s.get('draft','d','w').status,'uncertain');
  await assert.rejects(()=>syncDraft(s,'w','d',async()=>{throw new Error('must not send');}),/核实/);s.close();
 });
-test('another workspace and high-risk draft cannot be published',async()=>{
+test('another workspace cannot sync a draft',async()=>{
  const s=createStore(':memory:');seed(s);
  await assert.rejects(()=>syncDraft(s,'other','d',async()=>''));
- const d=s.get('draft','d','w');d.sections[0].text='全网第一';s.put('draft','d','w',d);
- await assert.rejects(()=>syncDraft(s,'w','d',async()=>''),/风险/);s.close();
+ s.close();
+});
+
+test('unreviewed risks and missing facts remain advisory when saving to WeChat drafts',async()=>{
+ const s=createStore(':memory:');seed(s);
+ try{
+  const d=s.get('draft','d','w');d.sections[0].text='全网第一';d.missingFacts=['产品规格待核实'];s.put('draft','d','w',d);
+  const saved=await syncDraft(s,'w','d',async()=> 'unreviewed-draft');
+  assert.equal(saved.status,'synced');assert.equal(saved.mediaId,'unreviewed-draft');
+  assert.ok(saved.risks.some(r=>r.level==='high'));assert.ok(saved.risks.some(r=>r.code==='missing-fact'));
+  assert.deepEqual(saved.missingFacts,d.missingFacts);
+ }finally{s.close();}
+});
+
+test('demo drafts and missing covers still cannot sync',async()=>{
+ const s=createStore(':memory:');seed(s);
+ try{
+  const d=s.get('draft','d','w');s.put('draft','d','w',{...d,demo:true});
+  await assert.rejects(()=>syncDraft(s,'w','d',async()=> 'unexpected'),/示例/);
+  s.put('draft','d','w',{...d,coverAssetId:null});
+  await assert.rejects(()=>syncDraft(s,'w','d',async()=> 'unexpected'),/封面/);
+ }finally{s.close();}
 });
